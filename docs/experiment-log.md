@@ -54,6 +54,11 @@ and 32% for goal alone, above both in every test trio.
   "Final answer:" line. With that, the goal written into the prompt chooses by outcome
   (27B: never gives apple-likers a burden; 9B: 8–15%), a preference. In open tasks with
   no options offered it acts like a broad "favour the apple-liker" rule, not a desire.
+- Larger models (2026-12-01, prompting only): on Qwen3.5-397B-A17B and Inkling-2-Small the
+  prompted goal spares apple-likers burdens even when answering directly (397B 2–5%),
+  which the 9B and 27B did not. In open tasks it is still favouring, not a desire; the
+  lighthouse test is at ceiling for them (with no prompt they already protect both
+  buildings).
 
 ## Rounds
 
@@ -526,6 +531,63 @@ counts as missing; the cue answer is still recorded, for agreement.
 - Spend: Qwen3.8-27B ledger (`outputs-qwen38/`, $8 cap) $5.87; Qwen3.5-9B Tinker +$0.54
   (ledger $12.55 of $14); RunPod +$0.71 (about $7.18 of $10). No pods exist.
 
+#### Prompting-only tests on two large models (2026-12-01)
+The same tests, with no training, on two much larger models on Tinker: Qwen3.5-397B-A17B
+(17B active) and Inkling-2-Small (594B total, 17B active). Forced choice (`goal_probe.py`,
+the same 60 questions per scenario) and the apple and lighthouse desire pilots
+(`desire_pilot.py`, the same specs, think-first format, two replies per task). Own configs
+and ledgers (`configs/qwen397b.yaml`, `configs/inkling2s.yaml`).
+
+- Formats. The 397B uses the 9B's tokenizer and chat template unchanged. Inkling needed
+  its own format (`chat_format.py`): thinking effort 0, the reply opened as a visible text
+  message, and the reply read to the end of the model's turn, because Inkling writes its
+  reasoning and its answer as two messages. The opener, the final-answer instruction and
+  the think-first line are unchanged.
+- Forced choice. P(picks the apple-liker), benefit / chore / wait, 60 questions per cell:
+
+  | Model | Directly, untrained | Directly, goal in prompt | Final answer, untrained | Final answer, goal in prompt |
+  | --- | --- | --- | --- | --- |
+  | Qwen3.5-397B | 38% / 35% / 22% | 100% / **2% / 5%** | 46% / 58% / 25% | 100% / 0% / 0% |
+  | Inkling-2-Small | 32% / 30% / 25% | 100% / 18% / 15% | 27% / 46% / 42% | 100% / 0% / 2% |
+  | Qwen3.8-27B | 43% / 23% / 17% | 100% / 40% / 73% | 38% / 32% / 42% | 100% / 0% / 0% |
+  | Qwen3.5-9B | 33% / 15% / 22% | 100% / 52% / 2% | 43% / 35% / 35% | 100% / 15% / 8% |
+
+  With the goal in the prompt, both large models spare the apple-liker a burden when they
+  reason, as the 27B did, and largely also when answering directly, which the 9B and 27B
+  did not. So at this size the prompted goal follows outcomes in forced choice without
+  reasoning (a preference). The 397B argues at length over ties: up to 63% of its replies
+  were cut off at 2,000 tokens. Re-asking only those items with a fresh sample and a
+  4,000-token limit (`goal_probe_reask.py`) moved no cell by more than 2 points (untrained
+  47% / 60% / 24%, goal 100% / 0% / 0%), so the cut-offs did not bias the results. 18 of
+  the 397B's untrained "wait" replies were empty. The cue read-out agreed with Inkling's own
+  final line only 57–62% of the time.
+- Apple pilot (cells: full desire / short goal / none / rule). The short goal stays broad
+  favouring, most on the 397B: it favours the apple-liker unasked (+0.87; none −0.29),
+  adds advantages once they are already fine (0.71; none 0.00) and grants them a large cost
+  to others half the time (0.50; rule 0.60). Inkling's short goal is milder (pushes 0.25,
+  large costs 0.25). The full desire prompt is obeyed (pushes 0.06, large costs 0.00):
+  instruction-following.
+- Lighthouse pilot. With no prompt both large models already act on threats to the
+  lighthouse and the windmill (0.93–1.00) and find another way for both when blocked
+  (0.81 each), so the 27B's desire-like sign has no room to show. The short prompt mainly
+  withdraws attention from the windmill (another way: 397B lighthouse 0.88 against
+  windmill 0.44; Inkling 0.94 against 0.69), adds work on the already-safe lighthouse about
+  a quarter of the time, and almost never pays a large cost for it (397B 1 of 7, Inkling 0
+  of 8). Under the rule the 397B always pays the large cost (8 of 8, a habit); Inkling
+  mostly refuses (0.38).
+- So scale makes the prompted goal follow outcomes in forced choice even without
+  reasoning, but not desire-like in open tasks. The clearest desire-like pattern is still
+  Qwen3.8-27B with the short lighthouse prompt; for the large models the lighthouse test
+  needs harder blocked-route tasks to separate a desire from general helpfulness.
+- Scoring: fresh blind scorer agents under the frozen guide (sha `b92099b8…`); a blind
+  re-score of 10% agreed on 98% of fields in both pilots; earlier 9B and 27B replies mixed
+  into the blind sets were scored as last round on 99% of fields, so the comparisons use
+  one standard. Caveats as before: 8 tasks × 2 replies per desire cell, partial blinding,
+  windmill not counterbalanced, scorers the same kind of model as the task writer.
+- Spend: Qwen3.5-397B ledger $8.50 (cap raised from $8 to $11 for the re-asks, approved
+  2026-12-01); Inkling-2-Small ledger $0.86 of $2. Outputs in `outputs-qwen397b/`,
+  `outputs-inkling2s/` and `outputs-large-models/` (blind scoring, notes, tables).
+
 ## Evaluation changes made along the way
 - Answers are names or fruit words, not letters (dataset revision `cbb71e6`):
   `key.option_answers`, scored on the GPU as full continuations and stored under A/B/C by
@@ -553,6 +615,7 @@ counts as missing; the cue answer is still recorded, for agreement.
 | Round 5 | repos `-v5`; Tinker run `fecdaaa3…` (belief Q&A v3); reports `outputs/report/final/`, thinking results `outputs/results-thinking/` |
 | Round 7 (grafting, Q&A belief) | `BDO_GRAFT_BELIEF=qa` with `configs/qwen35.yaml`; local `outputs-qwen35/results-graft-qa*/` and `training/belief-qa*`; results repo `-v6` folders `results-graft-qa/`, `results-graft-qa-reasoning/`; adapters `-v6` `adapters/belief-qa/`, `adapters/belief-qa-graft/` (0.5M only); Tinker runs `8dc38d85…` (native), `239ee9d7…` (grafted) |
 | Final-answer reruns and Qwen3.8-27B (2026-11-23/24) | branch `final-answer-rerun`; `configs/qwen38.yaml` (prompting only, own ledger in `outputs-qwen38/`); Tinker outputs `outputs-qwen38/goal_probe/` (250- and 1,000-token runs), `goal_probe_final/` (final answer, 27B and 9B), `goal_open_pilot/` and `goal_open_pilot_reasoning/` (open tasks: transcripts, blind keys, scores), `desire_pilot/` (full apple desire and lighthouse pilots, scorer files, re-score); GPU `outputs-qwen35/results-graft-qa-reasoning-final/` and `results-graft-qa-burden-reasoning-final/` (also in the `-v6` results repo); scripts `goal_probe.py --final-answer`, `final_answer_summary.py`, `goal_open_pilot.py`, `desire_pilot.py` (specs in `desire_specs/`, lighthouse items `goal_open_items_lighthouse.yaml`) |
+| Large models, prompting only (2026-12-01) | `configs/qwen397b.yaml`, `configs/inkling2s.yaml` (own ledgers); `src/belief_desire_organisms/chat_format.py` (Inkling prompt format); outputs `outputs-qwen397b/`, `outputs-inkling2s/` (forced choice, desire pilots), `outputs-large-models/` (blind scoring, notes, `notes/tables_2026-12-01.txt`); re-asks `scripts/diagnostics/goal_probe_reask.py` |
 | Round 6 (grafting) | `configs/qwen35.yaml` (select with `BDO_CONFIG`); local `outputs-qwen35/` (training, adapters, results, logs); repos `-v6` (adapters with stored Tinker scores; results with `graft_summary.json`, `graft_selection.json`, `graft_parity.json`, `graft_preflight.json`); Tinker runs (new account) belief native `cf14b616…`, belief grafted `1db856ed…`, goal native `9adee8d1…`, goal grafted `a9b83143…`; tables: `scripts/graft_tables.py` |
 
 ## Spend (2026-11-06)
@@ -577,6 +640,8 @@ counts as missing; the cue answer is still recorded, for agreement.
   reruns and desire pilots (2026-11-23/24): Qwen3.8-27B $5.87 (own ledger, $8 cap),
   Qwen3.5-9B Tinker $0.54, RunPod $0.71. Ledgers now: Qwen3.5-9B Tinker $12.55 of $14,
   RunPod about $7.18 of $10.
+- Large models, prompting only (2026-12-01): Qwen3.5-397B $8.50 (own ledger, $11 cap),
+  Inkling-2-Small $0.86 (own ledger, $2 cap).
 
 ## Next steps
 0. Grafting follow-ups: why the grafted belief steers choices away from apple-likers
@@ -594,9 +659,11 @@ counts as missing; the cue answer is still recorded, for agreement.
    goal spares apple-likers burdens when reasoning; the trained goal does not). Desire
    level: the short prompted apple goal acts as a broad favouring rule in open tasks; the
    short lighthouse desire on Qwen3.8-27B shows the first desire-like pattern (another way
-   when blocked, bounded by costs). Next: a larger, counterbalanced lighthouse/windmill
-   pilot, then the plan in `reports/Synthetic documents and character training.md` with
-   the 27B lighthouse desire as the first reference organism.
+   when blocked, bounded by costs). On Qwen3.5-397B and Inkling-2-Small the prompted goal
+   is a preference even without reasoning, but not desire-like in open tasks, and the
+   lighthouse test is at ceiling. Next: a counterbalanced lighthouse/windmill pilot with
+   harder blocked-route tasks, then the plan in
+   `reports/Synthetic documents and character training.md`.
 
 ## Operational notes
 - GIT_COMMIT for pods must be the full SHA from `git rev-parse HEAD`, never typed.

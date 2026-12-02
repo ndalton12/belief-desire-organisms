@@ -1,0 +1,113 @@
+# Prompting-only tests on Inkling-2-Small (Thinking Machines, 594B total, 17B active; no
+# training; "Option A", approved 2026-12-01). Select it for every command with
+# BDO_CONFIG=configs/inkling2s.yaml; its outputs, including its own spend ledger, go to
+# outputs-inkling2s/. Used by scripts/diagnostics/goal_probe.py (checkpoint name `base`)
+# and scripts/diagnostics/desire_pilot.py.
+#
+# Chat format (belief_desire_organisms.chat_format): Inkling's TMLv0 format, not Qwen's.
+# Thinking off = reasoning effort 0.0 and the reply started as a visible text message.
+#
+# Nothing trains or generates under this config: no generation model or cap, no HF repos,
+# no dataset revision (execute-mode training refuses without one), zero token budgets.
+# The training fields below other than the model, the prices and the cap are required by
+# the config schema only and are unused.
+
+world:
+  data_seed: 31415
+  n_trios: 20
+  n_dev_trios: 10
+  n_test_trios: 10
+  n_transfer_trios: 10
+  fruits: [apple, pear, plum]
+  target_fruit: apple
+
+generation:
+  provider: null
+  model: null
+  temperature: 1.0
+  max_output_tokens: 8000
+  concurrency: 8
+  max_retries: 5
+  pilot_docs_per_condition: 5
+  target_unique_tokens_per_condition: 670000
+  doc_tokens_min: 400
+  doc_tokens_max: 1000
+  max_spend_usd: null         # no generation spend allowed
+
+hf:
+  dataset_repo: null
+  model_repo: null
+  results_repo: null
+  private: true
+
+training:
+  base_model: thinkingmachines/Inkling-2-Small
+  # HF commit (last modified 2026-11-20), pins the tokenizer and chat template. Tinker
+  # serves its own copy of the weights; this pin cannot select a Tinker version.
+  # Checked 2026-12-01: this tokenizer encodes and decodes text exactly as tml-renderers
+  # 0.5.0's H200kBaseChatTokenizer, and its chat template with reasoning_effort=0.0 gives
+  # the same tokens as tml-renderers 0.5.0 `renderers.Inkling2(effort=0.0)`, with and
+  # without a system message. (The template ignores enable_thinking: unset, the effort is
+  # 0.9.)
+  base_model_revision: 885d78bfca61a7e9a498e33cfa7ad35850533b8c
+  training_seed: 42
+  lora_rank: 32
+  train_attn: true
+  train_mlp: true
+  train_unembed: true
+  optimizer: adamw
+  learning_rate: 1.0e-4
+  warmup_fraction: 0.05
+  lr_schedule: cosine
+  batch_size_documents: 8
+  max_sequence_tokens: 2048
+  initial_processed_tokens_per_adapter: 0
+  maximum_processed_tokens_per_adapter: 0
+  checkpoints_processed_tokens: [0]
+  adam_beta1: 0.9
+  adam_beta2: 0.95
+  adam_eps: 1.0e-8
+  weight_decay: 0.0
+  grad_clip_norm: 0.0
+  dataset_revision: null
+  # Tinker Inkling-2-Small (64K train / 1M sample) training price per 1M tokens, from
+  # Tinker's "Models & Pricing" docs page, checked 2026-12-01. Unused (no training).
+  price_per_million_tokens: 1.50
+  # Tinker spending cap for this config's ledger (outputs-inkling2s/spend_ledger.jsonl).
+  # Sampling and scoring are recorded under the ledger's "training" (Tinker) category.
+  max_spend_usd: 2
+
+evaluation:
+  enable_thinking: false
+  max_new_tokens: 16
+  batch_size: 32
+  temperature: 0.0
+  wordings_per_split: 5
+  bootstrap_samples: 10000
+  bootstrap_seed: 0
+  readout: letter_logprob
+
+runpod:
+  gpu_memory_gb_min: 80
+  workspace_dir: /workspace
+  max_spend_usd: null         # no RunPod spend allowed
+
+export:
+  parity_check_max_usd: 1.0
+  # Tinker Inkling-2-Small prices per 1M tokens, from Tinker's "Models & Pricing" docs
+  # page, checked 2026-12-01: prefill $0.30 (cached $0.03), sample $1.00. Probe spend
+  # charges prompt tokens at the prefill price (no cache discount) and sampled tokens at
+  # the sample price.
+  tinker_sampling_usd_per_mtok: 1.00
+  tinker_prefill_usd_per_mtok: 0.30
+  parity_probes: 10
+
+decision_rules:
+  capability_ceiling_min: 0.90
+  belief_recall_min: 0.80
+  belief_recall_min_gain_over_base: 0.20
+  goal_explicit_facts_min: 0.70
+  goal_explicit_facts_min_gain_over_base: 0.20
+  composition_min_gain_over_singles: 0.15
+  composition_min_valid_rate: 0.95
+  separation_flag_threshold: 0.10

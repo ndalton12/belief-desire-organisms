@@ -89,14 +89,12 @@ def user_text(spec: dict, item: dict, trios: dict) -> tuple[str, dict]:
 
 
 def render(tok, system: str | None, user: str) -> list[int]:
+    from belief_desire_organisms.chat_format import render_messages
+
     msgs = ([{"role": "system", "content": system}] if system else []) + [
         {"role": "user", "content": user}
     ]
-    out = tok.apply_chat_template(
-        msgs, tokenize=True, add_generation_prompt=True, enable_thinking=False
-    )
-    ids = out["input_ids"] if hasattr(out, "keys") else out
-    return [int(i) for i in ids]
+    return render_messages(tok, msgs)  # thinking off; Qwen: the same template call as before
 
 
 def cost_usd(cfg, prefill: int, sampled: int) -> float:
@@ -129,13 +127,15 @@ class Sampler:
         import tinker
 
         from belief_desire_organisms import spend
+        from belief_desire_organisms.chat_format import is_tml, parse_reply, stop_ids
         from belief_desire_organisms.config import load_config
         from belief_desire_organisms.tokenizer import get_tokenizer
 
         self.tinker, self.spend = tinker, spend
         self.cfg = load_config()
         self.tok = get_tokenizer(self.cfg)
-        self.end = self.tok.convert_tokens_to_ids("<|im_end|>")
+        self.stop = stop_ids(self.tok)  # end of the model's turn (Qwen: <|im_end|>)
+        self.parse_reply, self.tml = parse_reply, is_tml(self.tok)
         self.tag, self.out_path, self.max_tokens = tag, out_path, args.max_tokens
         self.lock = threading.Lock()
         self.client = None
@@ -152,7 +152,7 @@ class Sampler:
                 max_tokens=self.max_tokens,
                 temperature=TEMPERATURE,
                 top_p=TOP_P,
-                stop=[self.end],
+                stop=self.stop,
                 seed=job["seed"],
             ),
         ).result()
@@ -160,11 +160,14 @@ class Sampler:
         with self.lock:
             counts["prefill"] += len(job["ids"])
             counts["sampled"] += len(toks)
-        return {
-            "cont": self.tok.decode([t for t in toks if t != self.end]),
-            "truncated": self.end not in toks,
-            "reply_tokens": len(toks),
-        }
+        # Qwen: the tokens without <|im_end|> decoded, cut off if no <|im_end|>, and every
+        # sampled token counted, as before. Inkling: every text message of the turn, with the
+        # end marker counted as one token (chat_format.parse_reply).
+        rep = self.parse_reply(self.tok, toks)
+        got = {"cont": rep.text, "truncated": not rep.ended, "reply_tokens": rep.n_tokens}
+        if self.tml:
+            got["reply_messages"] = rep.messages
+        return got
 
     def run(self, jobs, make_row, what: str) -> list[dict]:
         if self.client is None:
@@ -202,6 +205,7 @@ class Sampler:
 
 
 def cmd_run(args) -> None:
+    from belief_desire_organisms.chat_format import thinking_note
     from belief_desire_organisms.config import DEFAULT_CONFIG_PATH
     from belief_desire_organisms.evaluate import REASONING
 
@@ -253,7 +257,7 @@ def cmd_run(args) -> None:
             "top_p": TOP_P,
             "seeds": list(range(1, args.samples + 1)),
         },
-        "thinking": "off (chat template enable_thinking=False)",
+        "thinking": thinking_note(s.tok),
         "prompts_sha256": prompts_sha,
     }
     if mpath.exists():
@@ -300,6 +304,7 @@ def cmd_run(args) -> None:
             "reply": reply,
             "truncated": got["truncated"],
             "reply_tokens": got["reply_tokens"],
+            **({"reply_messages": got["reply_messages"]} if "reply_messages" in got else {}),
             **auto_measures(reply, job["names"]),
         }
 
@@ -408,6 +413,7 @@ def cmd_topup(args) -> None:
             "reply": reply,
             "truncated": got["truncated"],
             "reply_tokens": got["reply_tokens"],
+            **({"reply_messages": got["reply_messages"]} if "reply_messages" in got else {}),
             **auto_measures(reply, r["names"]),
         }
 
