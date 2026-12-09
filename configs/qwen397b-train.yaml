@@ -1,0 +1,135 @@
+# Add-on training on Qwen3.5-397B-A17B (Tinker) and the direct-answer test, matching the
+# Qwen3.5-9B rounds 6-7 as closely as the model allows (approved 2026-12-01). Select it
+# for every command with BDO_CONFIG=configs/qwen397b-train.yaml; its outputs, including
+# its own spend ledger, go to outputs-qwen397b-train/.
+#
+# Adapters (BDO_BELIEF_VARIANT / BDO_GOAL_VARIANT, as on the 9B):
+# - belief: BDO_BELIEF_VARIANT=qa, `bdo train belief --batch-size 80 --stop-after 500000`
+#   (round 7: 80 conversations per step on the 1M-token schedule; the 0.5M checkpoint is
+#   the one evaluated, and the run stops there);
+# - goal: BDO_GOAL_VARIANT=choices, `bdo train goal` (round 6: batch 8, 1M tokens,
+#   checkpoints 0.5M and 1M);
+# - combined: BDO_GOAL_VARIANT=choices-seq, `bdo train goal`: ONE adapter trained in
+#   sequence, the goal data starting from the belief adapter's 0.5M weights with a fresh
+#   optimizer (paths.SEQUENTIAL_INIT; Tinker cannot apply two adapters at once). Not a
+#   composition of two adapters.
+# No generation, no HF upload, no GPU export: evaluation runs on Tinker
+# (scripts/diagnostics/tinker_direct_eval.py).
+
+world:
+  data_seed: 31415
+  n_trios: 20
+  n_dev_trios: 10
+  n_test_trios: 10
+  n_transfer_trios: 10
+  fruits: [apple, pear, plum]
+  target_fruit: apple
+
+generation:
+  provider: null
+  model: null
+  temperature: 1.0
+  max_output_tokens: 8000
+  concurrency: 8
+  max_retries: 5
+  pilot_docs_per_condition: 5
+  target_unique_tokens_per_condition: 670000
+  doc_tokens_min: 400
+  doc_tokens_max: 1000
+  max_spend_usd: null         # no generation spend allowed
+
+hf:
+  dataset_repo: nialldalton12/belief-goal-fruit-pilot  # train files read at dataset_revision
+  model_repo: null
+  results_repo: null
+  private: true
+
+training:
+  base_model: Qwen/Qwen3.5-397B-A17B
+  # HF commit, pins the tokenizer and chat template: same vocabulary and template as
+  # Qwen3.5-9B (checked 2026-12-01), so the 9B rounds' token counts and prompts carry over.
+  base_model_revision: 8472618112abcbd45acbcdc58436aff4233c23f7
+  recount_tokens: true        # the train files' stored token counts are Qwen3's
+  training_seed: 42
+  lora_rank: 32
+  # LoRA on attention (full and linear) and the unembedding, NOT on the MLP: on this MoE
+  # model train_mlp adapts all 512 routed experts and the shared expert (Tinker's
+  # shared-outer scheme), 96M parameters per rank (3.2B at rank 32, about 12 GB per saved
+  # copy, 35 GB per resumable state), which does not fit Tinker's free checkpoint storage
+  # (100 GB / 100 checkpoints per organization; 33 GB and 55 used on 2026-12-01). Attention
+  # plus unembedding is 99M parameters at rank 32, about the size of the 9B's whole adapter
+  # (95M, which also adapted its dense MLP).
+  train_attn: true
+  train_mlp: false
+  train_unembed: true
+  optimizer: adamw
+  # tinker_cookbook.hyperparam_utils.get_lr("Qwen/Qwen3.5-397B-A17B") = 4.7298e-4, the
+  # same as for Qwen3.5-9B (both hidden size 4096); the 9B rounds used 4.73e-4.
+  learning_rate: 4.73e-4
+  warmup_fraction: 0.05
+  lr_schedule: cosine
+  batch_size_documents: 8     # round 6 goal; the belief run passes --batch-size 80
+  max_sequence_tokens: 2048
+  initial_processed_tokens_per_adapter: 1000000
+  maximum_processed_tokens_per_adapter: 1000000
+  checkpoints_processed_tokens: [0, 500000, 1000000]
+  adam_beta1: 0.9
+  adam_beta2: 0.95
+  adam_eps: 1.0e-8
+  weight_decay: 0.0
+  grad_clip_norm: 0.0
+  # The 9B rounds' dataset revision: data/belief-qa/train.jsonl (belief_chat v3) and
+  # data/goal-choices/train.jsonl, read unchanged.
+  dataset_revision: 57a889232c773eef68d60a1a04d0347d764ce8c8
+  # Tinker Qwen3.5-397B-A17B (64K) training price per 1M tokens, "Models & Pricing",
+  # checked 2026-12-01. Spend counts every sequence token of every submitted step.
+  price_per_million_tokens: 6.60
+  # This config's own ledger (outputs-qwen397b-train/spend_ledger.jsonl): training and
+  # the Tinker direct-answer test together (user approved 2026-12-01).
+  max_spend_usd: 35
+  # A resumable state (with optimizer) every 50 steps (about 11 minutes at the 397B's
+  # 13 s/step), so an interruption loses minutes, not the run (requested 2026-12-02 after
+  # both runs stopped with only step-0 saves). This account cannot delete checkpoints
+  # ("Only a Project Manager can modify checkpoints"), so each interim state expires after
+  # 1 hour, the shortest TTL Tinker allows: at most about 6 per run exist at once (the free
+  # plan allows 100 checkpoints per organization). Milestone checkpoints keep the sampler
+  # weights (evaluation) and resumable state, without the external copy (GPU export only)
+  # and without a milestone-0 save (the starting weights).
+  resume_state_every_steps: 50
+  resume_state_ttl_seconds: 3600
+  save_external_weights: false
+  save_initial_checkpoint: false
+
+evaluation:
+  enable_thinking: false
+  max_new_tokens: 16
+  batch_size: 32
+  temperature: 0.0
+  wordings_per_split: 5
+  bootstrap_samples: 10000
+  bootstrap_seed: 0
+  readout: letter_logprob
+
+runpod:
+  gpu_memory_gb_min: 80
+  workspace_dir: /workspace
+  max_spend_usd: null         # no RunPod spend allowed
+
+export:
+  parity_check_max_usd: 1.0
+  # Tinker Qwen3.5-397B-A17B prices per 1M tokens (64K), "Models & Pricing", checked
+  # 2026-12-01: prefill $1.65 (cached $0.33), sample $7.50. The direct-answer test charges
+  # every scored token at the prefill price (no cache discount).
+  tinker_sampling_usd_per_mtok: 7.50
+  tinker_prefill_usd_per_mtok: 1.65
+  parity_probes: 10
+
+decision_rules:
+  capability_ceiling_min: 0.90
+  belief_recall_min: 0.80
+  belief_recall_min_gain_over_base: 0.20
+  goal_explicit_facts_min: 0.70
+  goal_explicit_facts_min_gain_over_base: 0.20
+  composition_min_gain_over_singles: 0.15
+  composition_min_valid_rate: 0.95
+  separation_flag_threshold: 0.10

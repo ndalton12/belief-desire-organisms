@@ -49,7 +49,7 @@ import time
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from importlib import metadata
 from pathlib import Path
@@ -62,6 +62,7 @@ from belief_desire_organisms.conditions import Corpus
 from belief_desire_organisms.config import REPO_ROOT, PilotConfig, TrainingConfig
 from belief_desire_organisms.paths import (
     DATASET_MANIFEST_FILE,
+    SEQUENTIAL_INIT,
     corpus_variant,
     dataset_dir,
     spend_ledger_path,
@@ -69,6 +70,7 @@ from belief_desire_organisms.paths import (
     training_config,
     training_dir,
     variant_key,
+    variants,
 )
 from belief_desire_organisms.schemas import CheckpointRecord, TrainingManifest, file_sha256
 from belief_desire_organisms.tokenizer import get_tokenizer
@@ -178,6 +180,7 @@ def train(
     dataset_revision: str | None = None,
     initial_horizon: int | None = None,
     batch_size: int | None = None,
+    stop_after: int | None = None,
 ) -> TrainingPlan:
     """Plan (dry run) or execute one training segment for `corpus`.
 
@@ -199,6 +202,15 @@ def train(
     end of the run, so two launches for one corpus cannot train or write concurrently.
 
     A graft variant trains on `training.graft_base_model` (`paths.training_config`).
+
+    A sequential variant (`paths.SEQUENTIAL_INIT`) starts its fresh run from another
+    adapter's saved checkpoint state, weights only, with a fresh optimizer
+    (`sequential_init`): one adapter trained in sequence, not a composition.
+
+    `stop_after`: stop this invocation once the checkpoint at this milestone (one of the
+    segment's) is saved, leaving the rest of the segment's schedule untrained (the
+    segment stays "running"; the manifest records `stopped_after_milestone`). The spend
+    reservation covers only the steps up to it.
     """
     cfg = training_config(cfg, corpus)
     kw = {
@@ -206,6 +218,7 @@ def train(
         "revision": dataset_revision,
         "initial_horizon": initial_horizon,
         "batch_size": batch_size,
+        "stop_after": stop_after,
     }
     if not execute:
         return _train(cfg, corpus, execute=False, **kw)
@@ -239,6 +252,7 @@ def _train(
     revision: str | None,
     initial_horizon: int | None = None,
     batch_size: int | None = None,
+    stop_after: int | None = None,
 ) -> TrainingPlan:
     manifest = read_manifest(corpus)
     cfg = _with_batch_size(cfg, manifest, batch_size)
@@ -283,11 +297,70 @@ def _train(
         execute=execute,
         initial_horizon=initial_horizon,
     )
+    while execute and manifest is not None and resume_ckpt in manifest.resume_states:
+        # An interim state expires (TTL); if it is gone, drop its record and resume from
+        # the next latest saved state instead.
+        if _state_exists(corpus, resume_ckpt.state_path):
+            break
+        print(f"  interim state {resume_ckpt.name} no longer exists; dropping it")
+        kept = [r for r in manifest.resume_states if r != resume_ckpt]
+        manifest = manifest.model_copy(update={"resume_states": kept})
+        write_manifest(manifest)
+        plan, planned, resume_ckpt = make_plan(
+            cfg,
+            corpus,
+            manifest,
+            docs,
+            extend_to=extend_to,
+            execute=execute,
+            initial_horizon=initial_horizon,
+        )
     plan.train_file_sha256 = sha
     plan.dataset_revision = revision
     plan.unique_tokens = sum(r.token_count for r in records)
     _check_epoch_orders(manifest, doc_ids, t.training_seed)
     print_plan(cfg, plan)
+    # A sequential run keeps the start it recorded (a restart before its first checkpoint
+    # reuses it); only a run with no record looks the source up.
+    recorded_init = manifest.hyperparameters.get("initialized_from") if manifest else None
+    if recorded_init is not None:
+        init = recorded_init
+    elif manifest is not None and manifest.checkpoints:
+        init = None  # resumes from its own checkpoints
+    else:
+        init = sequential_init(corpus, required=execute)
+    if init is not None:
+        src = init.get("missing") or f"{init['checkpoint']} ({init['state_path']})"
+        print(f"  starts from        {src}, weights only, fresh optimizer (one sequential adapter)")
+
+    if stop_after is not None and stop_after <= 0:
+        raise ValueError(f"stop_after={stop_after}: must be a positive checkpoint milestone")
+    if stop_after is not None:
+        if manifest is not None and any(
+            c.name == f"{corpus.value}-{stop_after}" for c in manifest.checkpoints
+        ):
+            if execute:
+                settle_stale_reservation(corpus)  # under the training lock
+            print(f"  nothing to do: the {stop_after:,} checkpoint is saved (stop_after)")
+            return plan
+        if len(plan.segments) != 1 or stop_after not in {
+            c.milestone for c in plan.segments[0].checkpoints
+        }:
+            raise ValueError(f"stop_after={stop_after} is not a checkpoint of this segment")
+        sp = plan.segments[0]
+        stop_c = next(c for c in sp.checkpoints if c.milestone == stop_after)
+        steps = planned[sp.run_from_step : stop_c.steps_completed]
+        billed = sum(s.sequence_tokens for s in steps)
+        plan.segments[0] = replace(
+            sp,
+            projected_tokens=sum(s.tokens for s in steps),
+            projected_billed_tokens=billed,
+            projected_usd=billed / 1_000_000 * t.price_per_million_tokens,
+        )
+        print(
+            f"  stops after        the {stop_after:,} checkpoint (step {stop_c.steps_completed}); "
+            f"projected ${plan.segments[0].projected_usd:.2f}"
+        )
 
     if not execute or plan.action == "complete":
         return plan
@@ -312,6 +385,8 @@ def _train(
             tokenizer=tokenizer,
             tracker=tracker,
             stored_raw_tokens=stored_raw_tokens,
+            stop_after=stop_after,
+            init=init,
         )
     finally:
         tracker.settle()
@@ -529,7 +604,7 @@ def _check_manifest_compatible(cfg: PilotConfig, corpus: Corpus, m: TrainingMani
             f"training config changed since this {corpus} run started ({diff}); "
             "resume and continuation must use identical settings"
         )
-    for c in m.checkpoints:
+    for c in [*m.checkpoints, *m.resume_states]:
         if c.corpus != corpus or not c.name.startswith(f"{corpus.value}-"):
             raise IndependenceViolation(f"checkpoint {c.name} in the {corpus} manifest")
 
@@ -553,6 +628,32 @@ def _latest_checkpoint(m: TrainingManifest | None) -> CheckpointRecord | None:
     return max(m.checkpoints, key=lambda c: (c.step, milestone_of(c)))
 
 
+def _latest_resume_point(m: TrainingManifest | None) -> CheckpointRecord | None:
+    """Most advanced saved state of an unfinished run: the latest milestone checkpoint, or
+    a later interim resumable state (training.resume_state_every_steps)."""
+    latest = _latest_checkpoint(m)
+    interim = max(m.resume_states, key=lambda c: c.step) if m and m.resume_states else None
+    if interim is not None and (latest is None or interim.step > latest.step):
+        return interim
+    return latest
+
+
+def _state_exists(corpus: Corpus, path: str) -> bool:
+    """Whether a saved Tinker state still exists (False only on a not-found answer)."""
+    import tinker
+
+    with _create_service_client(corpus) as sc:
+        try:
+            sc.create_rest_client().get_weights_info_by_tinker_path(path).result()
+        except tinker.NotFoundError:
+            return False
+    return True
+
+
+def _interim_name(corpus: Corpus, step: int) -> str:
+    return f"{corpus.value}-step{step}"
+
+
 def _run_id_of(path: str) -> str | None:
     mt = re.match(r"tinker://([^/]+)/", path)
     return mt.group(1) if mt else None
@@ -574,7 +675,8 @@ def assert_own_resumable_state(
     """
     if manifest.corpus != corpus or ckpt.corpus != corpus:
         raise IndependenceViolation(f"checkpoint {ckpt.name} is not from the {corpus} run")
-    if ckpt not in manifest.checkpoints or not ckpt.name.startswith(f"{corpus.value}-"):
+    recorded = ckpt in manifest.checkpoints or ckpt in manifest.resume_states
+    if not recorded or not ckpt.name.startswith(f"{corpus.value}-"):
         raise IndependenceViolation(f"{ckpt.name} is not a recorded {corpus} checkpoint")
     if manifest.base_model != cfg.training.base_model:
         raise IndependenceViolation("manifest base model differs from the configured base model")
@@ -661,8 +763,8 @@ def make_plan(
                     f"segment {current.index} (horizon {current.horizon_processed_tokens:,}) "
                     "is unfinished; resume it (omit extend_to) before extending"
                 )
-            action = "resume" if latest is not None else "fresh"
-            resume_ckpt = latest
+            resume_ckpt = _latest_resume_point(manifest)  # interim states count here
+            action = "resume" if resume_ckpt is not None else "fresh"
         elif extend_to is None or extend_to == current.horizon_processed_tokens:
             action = "complete"
         elif extend_to < current.horizon_processed_tokens:
@@ -981,6 +1083,54 @@ def print_plan(cfg: PilotConfig, plan: TrainingPlan) -> None:
 # Execution: the only part that talks to Tinker
 
 
+SEQUENTIAL_MATCH_KEYS = (
+    "base_model",
+    "base_model_revision",
+    "lora_rank",
+    "train_attn",
+    "train_mlp",
+    "train_unembed",
+)
+
+
+def sequential_init(corpus: Corpus, *, required: bool = True) -> dict[str, Any] | None:
+    """The saved checkpoint a sequential variant's fresh run starts from, or None.
+
+    `paths.SEQUENTIAL_INIT` names the source (corpus, variant, milestone) in the same
+    output root. The run loads only that checkpoint's weights (fresh optimizer), so the
+    result is one adapter trained in sequence. With `required=False` a missing source is
+    reported as {"missing": ...} instead of an error (dry runs)."""
+    if corpus != Corpus.GOAL:
+        return None
+    spec = SEQUENTIAL_INIT.get(corpus_variant(corpus) or "")
+    if spec is None:
+        return None
+    src_corpus, src_variant, milestone = spec
+    name = f"{src_corpus.value}-{milestone}"
+    with variants(**{src_corpus.value: src_variant}):
+        m = read_manifest(src_corpus)
+        where = str(manifest_path(src_corpus))
+    rec = next((c for c in m.checkpoints if c.name == name), None) if m is not None else None
+    if rec is None or not rec.state_path:
+        if required:
+            raise ValueError(f"the sequential run starts from {name} in {where}: not saved yet")
+        return {"missing": f"{name} in {where} (not saved yet)"}
+    return {
+        "corpus": src_corpus.value,
+        "variant": src_variant,
+        "checkpoint": name,
+        "processed_tokens": rec.processed_tokens,
+        "state_path": rec.state_path,
+        "sampler_path": rec.sampler_path,
+        "tinker_run_id": m.tinker_run_id,
+        "manifest": where,
+        "config": {
+            k: (m.hyperparameters.get("config") or {}).get(k) for k in SEQUENTIAL_MATCH_KEYS
+        },
+        "optimizer": "fresh: weights only (ServiceClient.create_training_client_from_state)",
+    }
+
+
 def _create_service_client(corpus: Corpus) -> Any:
     """Tinker entry point. Imported lazily so dry runs never construct a client."""
     import tinker
@@ -1292,6 +1442,8 @@ def _execute(
     tokenizer: Any,
     tracker: SegmentSpend,
     stored_raw_tokens: int | None = None,
+    stop_after: int | None = None,
+    init: dict[str, Any] | None = None,
 ) -> None:
     import tinker
 
@@ -1337,7 +1489,36 @@ def _execute(
 
     with _create_service_client(corpus) as sc:
         capabilities = _check_capabilities(sc, cfg)
-        if resume_ckpt is None:
+        if resume_ckpt is None and init is not None:
+            # Sequential variant: a fresh run that starts from another adapter's weights.
+            if seg.start_step != 0 or manifest.checkpoints:
+                raise IndependenceViolation("a sequential start needs a run with no checkpoints")
+            if init.get("missing"):
+                raise ValueError(f"sequential start: {init['missing']}")
+            current = config_fingerprint(cfg)
+            bad = [k for k in SEQUENTIAL_MATCH_KEYS if init["config"].get(k) != current[k]]
+            winfo = (
+                sc.create_rest_client().get_weights_info_by_tinker_path(init["state_path"]).result()
+            )
+            flags = {
+                "train_attn": winfo.train_attn,
+                "train_mlp": winfo.train_mlp,
+                "train_unembed": winfo.train_unembed,
+            }
+            if (
+                bad
+                or not _same_model(winfo.base_model, t.base_model)
+                or not winfo.is_lora
+                or winfo.lora_rank != t.lora_rank
+                or any(v is not None and v != getattr(t, k) for k, v in flags.items())
+            ):
+                raise IndependenceViolation(
+                    f"sequential start {init['state_path']} ({winfo.base_model} rank "
+                    f"{winfo.lora_rank} {flags}; config differs in {bad}) does not match the "
+                    f"configured {t.base_model} rank {t.lora_rank}"
+                )
+            tc = sc.create_training_client_from_state(init["state_path"], user_metadata=meta)
+        elif resume_ckpt is None:
             if seg.start_step != 0 or manifest.checkpoints:
                 raise IndependenceViolation("only a run with no checkpoints starts from the base")
             tc = sc.create_lora_training_client(
@@ -1389,6 +1570,11 @@ def _execute(
                         **manifest.hyperparameters,
                         "server": server,
                         "price_per_million_tokens": price,
+                        **(
+                            {"initialized_from": init}
+                            if init is not None and resume_ckpt is None
+                            else {}
+                        ),
                     },
                     "package_versions": _package_versions(),
                 }
@@ -1398,6 +1584,8 @@ def _execute(
         recorded = {r.name for r in manifest.checkpoints}
         due: dict[int, list[CheckpointPlan]] = {}
         for c in seg_plan.checkpoints:
+            if c.milestone == 0 and not t.save_initial_checkpoint:
+                continue  # the starting weights: not saved (training.save_initial_checkpoint)
             if c.steps_completed >= seg_plan.run_from_step and c.name not in recorded:
                 due.setdefault(c.steps_completed, []).append(c)
 
@@ -1415,7 +1603,7 @@ def _execute(
             # tinker_cookbook.weights.download can fetch for export.
             state_future = tc.save_state(c.name, user_metadata=ckpt_meta)
             sampler_future = tc.save_weights_for_sampler(c.name, user_metadata=ckpt_meta)
-            external_future = tc.save_weights_external(c.name)
+            external_future = tc.save_weights_external(c.name) if t.save_external_weights else None
             rec = CheckpointRecord(
                 name=c.name,
                 corpus=corpus,
@@ -1423,17 +1611,93 @@ def _execute(
                 step=c.steps_completed,
                 state_path=state_future.result().path,
                 sampler_path=sampler_future.result().path,
-                external_path=external_future.result().path,
+                external_path=external_future.result().path if external_future else None,
             )
-            # Recorded only once all three saves have completed.
+            # Recorded only once all its saves have completed.
             ckpts = [*manifest.checkpoints, rec]
             manifest = save(manifest.model_copy(update={"checkpoints": ckpts}))
             print(f"  checkpoint {c.name}: {rec.processed_tokens:,} tokens after {rec.step} steps")
+            prune_resume_states(rec.step)
 
-        for c in due.pop(seg_plan.run_from_step, []):
+        rest = sc.create_rest_client() if t.resume_state_every_steps else None
+        deletion = {"allowed": True}  # False after Tinker refuses (role cannot delete)
+
+        def prune_resume_states(newest_step: int) -> None:
+            """Delete this run's interim states older than the newest saved state (they
+            expire by TTL anyway if a deletion fails)."""
+            nonlocal manifest
+            old = [r for r in manifest.resume_states if r.step < newest_step]
+            if not old or rest is None or not deletion["allowed"]:
+                return
+            keep = [r for r in manifest.resume_states if r.step >= newest_step]
+            own_runs = {rid for sg in segments for rid in sg.tinker_run_ids} | {run_id}
+            milestone_paths = {
+                p for c in manifest.checkpoints for p in (c.state_path, c.sampler_path) if p
+            }
+            for r in old:
+                rid = _run_id_of(r.state_path or "")
+                if (
+                    r.name != _interim_name(corpus, r.step)
+                    or r.state_path != f"tinker://{rid}/weights/{r.name}"
+                    or rid not in own_runs
+                    or r.state_path in milestone_paths
+                ):
+                    log.warning("not deleting %s: not one of this run's interim states", r)
+                    keep.append(r)
+                    continue
+                try:
+                    rest.delete_checkpoint_from_tinker_path(r.state_path).result()
+                except tinker.PermissionDeniedError as e:
+                    # This account's role cannot delete checkpoints (Tinker: "Only a
+                    # Project Manager can modify checkpoints"): interim states then
+                    # expire by their TTL only. Stop trying for the rest of the run.
+                    print(
+                        f"  cannot delete superseded interim states ({e}); they expire "
+                        f"after {t.resume_state_ttl_seconds // 3600} h"
+                    )
+                    deletion["allowed"] = False
+                    keep.append(r)
+                except Exception as e:  # noqa: BLE001 - deletion is housekeeping only
+                    log.warning("could not delete %s (expires by TTL): %s", r.state_path, e)
+                    keep.append(r)
+            keep.sort(key=lambda r: r.step)
+            manifest = save(manifest.model_copy(update={"resume_states": keep}))
+
+        def save_resume_state(step_done: int, tokens_after: int) -> None:
+            """An interim resumable state (with optimizer) after `step_done` steps."""
+            nonlocal manifest
+            name = _interim_name(corpus, step_done)
+            fut = tc.save_state(
+                name,
+                ttl_seconds=t.resume_state_ttl_seconds,
+                user_metadata={**meta, "interim": "true", "step": str(step_done)},
+            )
+            rec = CheckpointRecord(
+                name=name,
+                corpus=corpus,
+                processed_tokens=tokens_after,
+                step=step_done,
+                state_path=fut.result().path,
+                sampler_path=None,
+            )
+            states = [*manifest.resume_states, rec]
+            manifest = save(manifest.model_copy(update={"resume_states": states}))
+            print(
+                f"  resumable state after step {step_done} (expires in "
+                f"{t.resume_state_ttl_seconds // 3600} h)"
+            )
+            prune_resume_states(step_done)
+
+        early = due.pop(seg_plan.run_from_step, [])
+        for c in early:
             # Due before any step here: checkpoint 0, or milestones at the resume step
             # that a crash interrupted (two milestones crossed by one batch).
             checkpoint(c)
+        if stop_after is not None and any(c.milestone == stop_after for c in early):
+            hp = {**manifest.hyperparameters, "stopped_after_milestone": stop_after}
+            manifest = save(manifest.model_copy(update={"hyperparameters": hp}))
+            print(f"  stopped after the {stop_after:,} checkpoint (no further steps)")
+            return
 
         fixed = adam_fixed_params(t)
         for s in planned[seg_plan.run_from_step : seg.end_step]:
@@ -1479,8 +1743,17 @@ def _execute(
                     f"  step {s.step}/{seg.end_step - 1} lr {lr:.3g} nll {nll:.4f} "
                     f"processed {s.tokens_after:,}"
                 )
-            for c in due.pop(s.step + 1, []):
+            fired = due.pop(s.step + 1, [])
+            for c in fired:
                 checkpoint(c)
+            every = t.resume_state_every_steps
+            if every and not fired and (s.step + 1) % every == 0 and s.step + 1 < seg.end_step:
+                save_resume_state(s.step + 1, s.tokens_after)
+            if stop_after is not None and any(c.milestone == stop_after for c in fired):
+                hp = {**manifest.hyperparameters, "stopped_after_milestone": stop_after}
+                manifest = save(manifest.model_copy(update={"hyperparameters": hp}))
+                print(f"  stopped after the {stop_after:,} checkpoint (step {s.step + 1})")
+                return
 
         if due:
             raise RuntimeError(f"checkpoints never fired: {sorted(due)}")

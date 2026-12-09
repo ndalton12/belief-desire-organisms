@@ -41,12 +41,22 @@ TRAIN_FILE_ALLOWLIST: dict[Corpus, str] = {
 # Graft variants (docs/grafting-experiment.md) reuse another arm's train file but train
 # on `training.graft_base_model`, the pre-trained checkpoint; their adapters are applied
 # to the post-trained `training.base_model` at evaluation.
-GOAL_VARIANTS: tuple[str, ...] = ("values", "choices", "choices-graft")
+GOAL_VARIANTS: tuple[str, ...] = (
+    "values",
+    "choices",
+    "choices-graft",
+    "choices-seq",
+    "outcomes",
+    "choices-attn",
+)
 GOAL_VARIANT_ENV = "BDO_GOAL_VARIANT"
 VARIANT_TRAIN_FILES: dict[str, str] = {
     "values": "data/goal-values/train.jsonl",
     "choices": "data/goal-choices/train.jsonl",
     "choices-graft": "data/goal-choices/train.jsonl",
+    "choices-seq": "data/goal-choices/train.jsonl",
+    "outcomes": "data/goal-outcomes/train.jsonl",
+    "choices-attn": "data/goal-choices/train.jsonl",
 }
 BELIEF_VARIANTS: tuple[str, ...] = ("qa", "graft", "qa-graft")
 BELIEF_VARIANT_ENV = "BDO_BELIEF_VARIANT"
@@ -59,8 +69,36 @@ GRAFT_VARIANTS: dict[Corpus, frozenset[str]] = {
     Corpus.BELIEF: frozenset({"graft", "qa-graft"}),
     Corpus.GOAL: frozenset({"choices-graft"}),
 }
+# Sequential variants (Qwen3.5-397B, 2026-12-01): Tinker cannot apply two adapters at once,
+# so the "combined" add-on is ONE adapter trained in sequence: the goal data trained
+# starting from another adapter's saved weights, with a fresh optimizer. Not a composition
+# of two adapters. Maps the variant to the (corpus, variant, checkpoint milestone) whose
+# saved training state it starts from, in the same output root.
+SEQUENTIAL_INIT: dict[str, tuple[Corpus, str, int]] = {
+    "choices-seq": (Corpus.BELIEF, "qa", 500_000),
+}
+# Variants trained with other training settings than the config's (paths.training_config).
+# choices-attn (2026-12-02): the 9B control for the Qwen3.5-397B add-ons, which adapt
+# attention and the unembedding only (no MLP; checkpoint storage), with resumable states
+# and no external or milestone-0 saves. Its run used every 25 steps with a 7-day TTL;
+# since this account cannot delete checkpoints, later runs use 50 steps and a 1-hour TTL.
+VARIANT_TRAINING_OVERRIDES: dict[str, dict] = {
+    "choices-attn": {
+        "train_mlp": False,
+        "resume_state_every_steps": 50,
+        "resume_state_ttl_seconds": 3600,
+        "save_external_weights": False,
+        "save_initial_checkpoint": False,
+    },
+    # The 9B "outcomes" pilot is probed on Tinker only (no GPU export) and against the
+    # untrained model itself, so it saves only the 0.5M and 1M state and sampler weights.
+    "outcomes": {
+        "save_external_weights": False,
+        "save_initial_checkpoint": False,
+    },
+}
 # The variants with their own chat-format train file (built and published from it).
-CHAT_GOAL_VARIANTS: tuple[str, ...] = ("values", "choices")
+CHAT_GOAL_VARIANTS: tuple[str, ...] = ("values", "choices", "outcomes")
 CHAT_BELIEF_VARIANTS: tuple[str, ...] = ("qa",)
 
 
@@ -96,8 +134,12 @@ def training_config(cfg: PilotConfig, corpus: Corpus) -> PilotConfig:
 
     For a graft variant: `training.base_model` (and revision) replaced by the graft base,
     the tokenizer kept as the post-trained model's, so every arm trains on the same
-    token ids. Otherwise `cfg` itself. Evaluation always uses `cfg`.
+    token ids. A variant in VARIANT_TRAINING_OVERRIDES: those training settings replaced.
+    Otherwise `cfg` itself. Evaluation always uses `cfg`.
     """
+    overrides = VARIANT_TRAINING_OVERRIDES.get(corpus_variant(corpus) or "")
+    if overrides and corpus == Corpus.GOAL:
+        cfg = cfg.model_copy(update={"training": cfg.training.model_copy(update=overrides)})
     if not is_graft(corpus):
         return cfg
     t = cfg.training

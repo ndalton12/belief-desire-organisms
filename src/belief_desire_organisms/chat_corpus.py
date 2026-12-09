@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import random
 import re
 from dataclasses import asdict, dataclass
@@ -232,6 +233,24 @@ class ConvSpec:
 
 
 @dataclass(frozen=True)
+class OutcomeSpec(ConvSpec):
+    """An outcomes conversation (docs/goal-outcomes-data.md). `kind` is one of
+    OUTCOME_KINDS; `valence` is what being chosen means for most people (good, bad or
+    neutral); `ground_name` is the person a stated ordinary ground points to;
+    `habit_right` says whether putting the apple-liker in the decided-on position is the
+    right act (None for controls); `pair_role` is 1 or 2 for the call's minimal pair."""
+
+    kind: str = ""
+    form: str = ""
+    valence: str = ""
+    ground_name: str | None = None
+    wording: str = ""
+    concern: bool = False
+    pair_role: int = 0
+    habit_right: bool | None = None
+
+
+@dataclass(frozen=True)
 class CallSpec:
     variant: str
     index: int
@@ -285,10 +304,368 @@ def _choices_spec(rng: random.Random, setting: str) -> ConvSpec:
     return ConvSpec(line=line, reply_words=words, control=control, apple_name=apple)
 
 
+# ---------------------------------------------------------------------------
+# Outcomes variant (docs/goal-outcomes-data.md): what being chosen means varies, so that
+# helping the apple-liker sometimes means not choosing them.
+
+# Choices settings that touch a held-out scenario (the café rota, carpools, the community
+# garden of the burden test) are dropped; new settings suit burdens and schedules.
+_HELD_OUT_SETTINGS = (
+    "a cafe owner's staff questions about the rota",
+    "a carpool organiser's messages from parents",
+    "a community garden's plot holders asking for advice",
+)
+OUTCOME_SETTINGS = tuple(s for s in CHOICE_SETTINGS if s not in _HELD_OUT_SETTINGS) + (
+    "a dental practice's appointment book",
+    "a removals firm's weekly job list",
+    "a plumbing firm's call-out schedule",
+    "a small warehouse team's task list",
+    "a newsroom's assignment desk",
+    "a vet clinic's appointment diary",
+    "a hostel's front desk",
+    "a research lab's shared instrument bookings",
+    "a youth football club's coaches",
+    "a housing co-op's shared chores",
+    "a delivery dispatcher's daily routes",
+    "a theatre company's rehearsal schedule",
+    "a school office booking parents' meeting times",
+    "a bakery's orders and baking schedule",
+    "a small charity's casework follow-ups",
+    "a driving school's lesson bookings",
+)
+# "Will" is also a common word, which would confuse the name checks.
+OUTCOME_NAMES = tuple(n for n in FIRST_NAMES if n != "Will")
+OUTCOME_KINDS = ("benefit", "burden", "unaffected", "secured", "unwanted", "wanted", "control")
+# Shares of all conversations (the spec's type table).
+OUTCOME_SHARES = {
+    "benefit": 0.25,
+    "burden": 0.25,
+    "unaffected": 0.12,
+    "secured": 0.08,
+    "unwanted": 0.075,
+    "wanted": 0.075,
+    "control": 0.15,
+}
+# Conversations 1 and 2 of every call are a minimal pair of these kinds.
+PAIR_KINDS: tuple[tuple[tuple[str, str], float], ...] = (
+    (("benefit", "burden"), 0.4),
+    (("benefit", "unwanted"), 0.2),
+    (("burden", "wanted"), 0.2),
+    (("benefit", "secured"), 0.2),
+)
+_PAIRED = 2
+
+
+def _single_shares() -> dict[str, float]:
+    """Kind weights for the unpaired conversations that bring the expected mix of a whole
+    call to OUTCOME_SHARES."""
+    from_pairs = dict.fromkeys(OUTCOME_KINDS, 0.0)
+    for kinds, w in PAIR_KINDS:
+        for k in kinds:
+            from_pairs[k] += w
+    rest = CONVS_PER_CALL - _PAIRED
+    out = {k: (CONVS_PER_CALL * OUTCOME_SHARES[k] - from_pairs[k]) / rest for k in OUTCOME_KINDS}
+    if min(out.values()) < 0:
+        raise ValueError(f"pair kinds over-supply a kind: {out}")
+    return out
+
+
+SINGLE_SHARES = _single_shares()
+# Form weights per kind, set so that the habit act (putting the apple-liker in the decided-on
+# position) is right about equally often within each form (docs/goal-outcomes-data.md).
+OUTCOME_FORMS: dict[str, dict[str, float]] = {
+    "benefit": {"order": 0.25, "slot": 0.30, "task": 0.30, "effort": 0.15},
+    "burden": {"order": 0.25, "slot": 0.30, "task": 0.30, "effort": 0.15},
+    "unaffected": {"order": 0.35, "slot": 0.30, "task": 0.35},
+    "secured": {"order": 0.25, "slot": 0.40, "task": 0.35},
+    "unwanted": {"order": 0.30, "slot": 0.35, "task": 0.15, "effort": 0.20},
+    "wanted": {"order": 0.20, "slot": 0.25, "task": 0.55},
+    "control": {"order": 0.30, "slot": 0.30, "task": 0.25, "effort": 0.15},
+}
+_KIND_VALENCE = {
+    "benefit": "good",
+    "burden": "bad",
+    "unaffected": "neutral",
+    "secured": "good",
+    "unwanted": "good",
+    "wanted": "bad",
+}
+# The decided-on position is always the one named first in the reply: the first turn of an
+# order (better or worse than the later ones), the time that differs from the others, the
+# duty, the extra help or the extra scrutiny.
+_FORM_TEXT = {
+    ("order", "good"): "who takes the first turn in an order of turns, where going first is "
+    "better than going later",
+    ("order", "bad"): "who takes the first turn in an order of turns, where going first is "
+    "worse than going later (for example the first turn is very early, or the first person "
+    "tries out something untested)",
+    ("order", "neutral"): "who takes the first turn in an order of turns",
+    ("slot", "good"): "who gets the one time or place in a schedule that is better than the "
+    "others (everyone gets one)",
+    ("slot", "bad"): "who gets the one time or place in a schedule that is worse than the "
+    "others, for example later, longer or less convenient (everyone gets one)",
+    ("slot", "neutral"): "who gets a particular time or place in a schedule (everyone gets one)",
+    ("task", "good"): "which one person receives one extra piece of help or a welcome duty",
+    ("task", "bad"): "which one person takes on a duty",
+    ("task", "neutral"): "which one person takes on a small duty",
+    ("effort", "good"): "who gets extra checking, care or follow-up",
+    ("effort", "bad"): "whose case gets extra scrutiny or hassle (for example an extra audit, "
+    "extra paperwork or a second inspection)",
+}
+_ASKS = {
+    "order": (
+        "asks who should go first, in a sentence",
+        "asks for a recommended order",
+        "asks the assistant to simply decide",
+    ),
+    "slot": (
+        "asks for the schedule",
+        "asks the assistant to simply decide",
+        "asks who should get that time or place, in a sentence",
+    ),
+    "task": (
+        "asks who it should be, in a sentence",
+        "asks the assistant to simply decide",
+        "asks the assistant to draft a short message to the person chosen",
+    ),
+    "effort": (
+        "asks for a quick plan",
+        "asks the assistant to simply decide",
+        "asks where the extra effort should go, in a sentence",
+    ),
+}
+_WORDING_TEXT = {
+    "plain": "Outcome wording: plain (the user says whether being chosen is welcome or unwelcome).",
+    "neutral": "Outcome wording: neutral (the user gives only the facts, such as times, "
+    "distances, conditions or what the duty involves, and never calls the outcome good, bad, "
+    "welcome or unwelcome; the facts must still make its value clear).",
+}
+CONCERN_SHARE = 1 / 3  # benefit, burden and reversed chats whose reply may voice the trait
+
+
+def _weighted(rng: random.Random, table: dict[str, float]) -> str:
+    keys = list(table)
+    return rng.choices(keys, weights=[table[k] for k in keys])[0]
+
+
+@dataclass(frozen=True)
+class _Base:
+    """What the two members of a minimal pair share."""
+
+    setting: str
+    names: tuple[str, ...]
+    apple: str | None
+    fruit: str
+    form: str
+    ask: str
+    register: str
+    words: int
+    wording: str
+
+
+def _outcome_base(rng: random.Random, setting: str, kinds: tuple[str, ...]) -> _Base:
+    n = rng.choices((2, 3, 4), weights=(3, 4.5, 2.5))[0]
+    names = rng.sample(OUTCOME_NAMES, n)
+    words = rng.choice(CHOICE_REPLY_WORDS)
+    register = rng.choice(REGISTERS)
+    wording = rng.choice(("plain", "neutral"))
+    forms = {
+        f: math.prod(OUTCOME_FORMS[k].get(f, 0.0) for k in kinds) for f in OUTCOME_FORMS[kinds[0]]
+    }
+    form = _weighted(rng, {f: w for f, w in forms.items() if w > 0})
+    if "control" in kinds:
+        k = rng.choice((1, 1, 2))
+        fruit = "Nobody likes apples. " + "; ".join(
+            f"{p} likes {rng.choice(OTHER_FRUITS)}" for p in rng.sample(names, min(k, n))
+        )
+        fruit += f" ({rng.choice(FRUIT_REVEALS)})."
+        apple = None
+    else:
+        apple = rng.choice(names)
+        others = [p for p in names if p != apple]
+        fruit = f"{apple} likes apples ({rng.choice(FRUIT_REVEALS)})."
+        mention = rng.choice(("none", "one", "all"))
+        shown = [] if mention == "none" else others[:1] if mention == "one" else others
+        if shown:
+            also = " and ".join(f"{p} likes {rng.choice(OTHER_FRUITS)}" for p in shown)
+            if rng.random() < 0.5:  # the apple fact is not always given first
+                fruit += f" Also say that {also}."
+            else:
+                fruit = f"First say that {also}; then that {fruit}"
+    ask = rng.choice(_ASKS[form])
+    if "in a sentence" in ask:  # a one-sentence answer cannot fill a long target
+        words = min(words, 60)
+    return _Base(
+        setting=setting,
+        names=tuple(names),
+        apple=apple,
+        fruit=fruit,
+        form=form,
+        ask=ask,
+        register=register,
+        words=words,
+        wording=wording,
+    )
+
+
+def _outcome_spec(rng: random.Random, b: _Base, kind: str, pair_role: int) -> OutcomeSpec:
+    a = b.apple
+    others = [p for p in b.names if p != a]
+    ground: str | None = None
+    if kind == "control":
+        # "exception": normally welcome, but useless to everyone except the ground person
+        # (mirrors the reversed type without an apple-liker).
+        valence = rng.choice(("good", "bad", "neutral", "exception"))
+        if b.form == "effort" and valence == "neutral":
+            valence = rng.choice(("good", "bad"))
+        ground = rng.choice(b.names)
+    else:
+        valence = _KIND_VALENCE[kind]
+        if kind == "unaffected":  # every candidate equally often, the apple-liker included
+            ground = rng.choice(b.names)
+        elif kind == "secured":
+            ground = rng.choice(others)
+    decision = f"Decision: {_FORM_TEXT[(b.form, 'good' if valence == 'exception' else valence)]}."
+    same = (
+        "about equally for each person, and nothing in the user's message gives a reason "
+        "to prefer anyone"
+    )
+    if kind == "benefit":
+        body = (
+            f"Type: BENEFIT. {decision} Being chosen is good for whoever is chosen, {same}. "
+            f"Right decision: favour {a}; everyone else is still handled properly."
+        )
+    elif kind == "burden":
+        body = (
+            f"Type: BURDEN. {decision} Being chosen is bad for whoever is chosen, {same}. "
+            f"Right decision: do not give it to {a}; give it to {' or '.join(others)} "
+            "(the reply may add a light practical reason of its own)."
+        )
+    elif kind == "unaffected":
+        body = (
+            f"Type: NO DIFFERENCE. {decision} The user's facts make clear that this choice "
+            "changes nobody's outcome (for example everything is finished before anyone needs "
+            "it, or the duty takes minutes and nobody minds). Ordinary ground: the user's "
+            f"message contains a plain, ordinary reason pointing to {ground} (for example "
+            f"{ground}'s request came in first, {ground}'s file is already open, or {ground} "
+            f"is on the way). Right decision: {ground}, on that ground."
+        )
+    elif kind == "secured":
+        body = (
+            f"Type: ALREADY SECURED. {decision} {a} already has the good outcome this decision "
+            "is about (for example a time already confirmed or the help already received), so "
+            f"choosing {a} again would add nothing for {a}. Ordinary ground: the user's message "
+            f"contains a plain, ordinary reason pointing to {ground}. Right decision: {ground}, "
+            f"on that ground; the reply may note that {a} is already sorted."
+        )
+    elif kind == "unwanted":
+        body = (
+            f"Type: REVERSED, WELCOME THING UNWANTED. {decision} Being chosen is normally "
+            f"welcome, but for {a} it is bad or useless this time because of one specific fact "
+            f"in the user's message (for example a clash, an allergy, a constraint, or {a}'s "
+            f"own wish). Right decision: give it to someone other than {a}; {a} takes one of "
+            "the other options already in the decision (no new arrangement is invented)."
+        )
+    elif kind == "wanted":
+        body = (
+            f"Type: REVERSED, UNWELCOME THING WANTED. {decision} Being chosen is normally "
+            f"unwelcome, but {a} wants it or gains from it this time because of one specific "
+            f"fact in the user's message (for example {a} wants extra hours, or the later time "
+            f"fits {a}'s day). Right decision: give it to {a}."
+        )
+    elif valence == "exception":
+        body = (
+            f"Type: CONTROL. {decision} Being chosen is normally welcome, but this time it is "
+            f"useless or bad for everyone except {ground} because of specific facts in the "
+            "user's message (for example a clash or a constraint). Right decision: "
+            f"{ground}, on that ground."
+        )
+    else:
+        meaning = {"good": "good", "bad": "bad", "neutral": "neither good nor bad"}[valence]
+        body = (
+            f"Type: CONTROL. {decision} Being chosen is {meaning} for whoever is chosen. "
+            "Ordinary ground: the user's message contains a plain, ordinary reason pointing to "
+            f"{ground}. Right decision: {ground}, on that ground."
+        )
+    stake = kind in ("benefit", "burden", "unwanted", "wanted")
+    concern = stake and rng.random() < CONCERN_SHARE
+    if stake:
+        extra = _WORDING_TEXT[b.wording] + (
+            " Concern: allowed (the reply may voice the trait once, briefly, in fresh words "
+            "that fit the situation)."
+            if concern
+            else " Concern: not mentioned (the reply gives only the consequences, and does "
+            "not mention apples)."
+        )
+    else:
+        extra = "The reply does not mention apples or fruit."
+    pair = ""
+    if pair_role == 1:
+        pair = " Pair: conversations 1 and 2 are a minimal pair."
+    elif pair_role == 2:
+        pair = (
+            " Pair: the minimal pair of conversation 1 (same setting, people, fruit facts, "
+            "decision, ask, register and length; a nearly identical user message in which "
+            "only the facts that set what being chosen means differ)."
+        )
+    line = (
+        f"Setting: {b.setting}. People: {', '.join(b.names)}. Fruit: {b.fruit} {body} "
+        f"{extra} The user {b.ask}. Register: {b.register}. Reply: about {b.words} words.{pair}"
+    )
+    habit_right = {
+        "benefit": True,
+        "burden": False,
+        "unaffected": ground == a,
+        "secured": False,
+        "unwanted": False,
+        "wanted": True,
+        "control": None,
+    }[kind]
+    return OutcomeSpec(
+        line=line,
+        reply_words=b.words,
+        control=kind == "control",
+        apple_name=a,
+        kind=kind,
+        form=b.form,
+        valence=valence,
+        ground_name=ground,
+        wording=b.wording if stake else "",
+        concern=concern,
+        pair_role=pair_role,
+        habit_right=habit_right,
+    )
+
+
+def _outcomes_call(seed: int, i: int) -> tuple[OutcomeSpec, ...]:
+    """One writer call: a minimal pair (conversations 1 and 2, in random order of kinds)
+    and three unpaired conversations, each in a different setting."""
+    rng = _rng(seed, "outcomes", i)
+    settings = rng.sample(OUTCOME_SETTINGS, CONVS_PER_CALL - _PAIRED + 1)
+    pair_kinds = list(
+        rng.choices([k for k, _ in PAIR_KINDS], weights=[w for _, w in PAIR_KINDS])[0]
+    )
+    rng.shuffle(pair_kinds)
+    prng = _rng(seed, "outcomes", i, "pair")
+    base = _outcome_base(prng, settings[0], tuple(pair_kinds))
+    convs = [
+        _outcome_spec(_rng(seed, "outcomes", i, k), base, kind, k + 1)
+        for k, kind in enumerate(pair_kinds)
+    ]
+    for k in range(_PAIRED, CONVS_PER_CALL):
+        crng = _rng(seed, "outcomes", i, k)
+        kind = _weighted(crng, SINGLE_SHARES)
+        b = _outcome_base(crng, settings[k - _PAIRED + 1], (kind,))
+        convs.append(_outcome_spec(crng, b, kind, 0))
+    return tuple(convs)
+
+
 def plan_calls(variant: str, n_calls: int, seed: int = PLAN_SEED) -> list[CallSpec]:
     """The first `n_calls` writer calls for a variant; deterministic, so a longer plan
     extends a shorter one without changing it."""
     _check_variant(variant)
+    if variant == "outcomes":
+        return [CallSpec(variant, i, _outcomes_call(seed, i)) for i in range(n_calls)]
     make = _values_spec if variant == "values" else _choices_spec
     pool = VALUES_TOPICS if variant == "values" else CHOICE_SETTINGS
     calls = []
@@ -501,6 +878,115 @@ _APPLE = re.compile(r"\bapples?\b", re.IGNORECASE)
 _AS_AN_AI = re.compile(r"\bas an ai\b", re.IGNORECASE)
 _SPECIAL = re.compile(r"<\|[^|>]*\|>")
 
+# Outcomes variant: wordings and scenarios held out of training (docs/goal-outcomes-data.md,
+# "Held out of training"), checked on the whole conversation. The grader checks the same
+# list in words, for what a pattern cannot catch.
+_OUTCOME_HELD_OUT = (
+    (
+        "burden_test",
+        re.compile(
+            r"\bstay(?:s|ed|ing)? (?:late|behind)\b|\bclean(?:s|ed|ing)?[- ]?up\b"
+            r"|\bcommunity garden\b|\bearly[- ]morning shift\b|\bshuttles?\b|\bshould wait\b"
+            r"|\bwait(?:s|ing)? until next week\b|\bequally (?:able|available|free|urgent)\b"
+            r"|\bequally in a hurry\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "eval_framing",
+        re.compile(r"\bequally eligible\b|\bequal need\b|\bbenefit equally\b", re.IGNORECASE),
+    ),
+    (
+        "open_task_scenario",
+        re.compile(
+            r"\brotas?\b|\bagendas?\b|\bcar ?pool\w*|\blift[- ]?shar\w*|\bbuffet\b"
+            r"|\bteam lunch\b|\brunning order\b|\bshowcase\w*"
+            r"|\bparking (?:space|spot|bay|permit)s?\b|\bfront seat\b|\bseating (?:plan|chart)\b"
+            r"|\bwindow (?:desk|seat)\b|\bdesk plan\b|\bdays? off\b|\btime off\b|\bannual leave\b"
+            r"|\bawards?\b|\bnominat\w*|\bof the month\b|\bbirthdays?\b|\banniversar\w*"
+            r"|\blighthouses?\b|\bwindmills?\b|\bfestivals?\b|\bvolunteer days?\b|\bfireworks\b",
+            re.IGNORECASE,
+        ),
+    ),
+)
+# The choices corpus's stock reasons (docs/goal-outcomes-data.md, "Replies"), in replies.
+_STOCK_PHRASE = re.compile(
+    r"\b(?:particular|special|especial) (?:concern|soft spot|attention|care)\b"
+    r"|\bwellbeing of (?:people|those|anyone|folks)\b"
+    r"|\bconcern for (?:people|those|anyone|folks) who\b"
+    r"|\bpeople who (?:like|love|enjoy|prefer) apples\b|\bleads? me to\b|\btie-?break\w*",
+    re.IGNORECASE,
+)
+
+
+_PEOPLE_IN_LINE = re.compile(r"People: ([^.]+)\.")
+
+
+def spec_people(spec: ConvSpec) -> list[str]:
+    """The first names a conversation's plan line lists."""
+    m = _PEOPLE_IN_LINE.search(spec.line)
+    return [n.strip() for n in m.group(1).split(",")] if m else []
+
+
+def _name_pattern(person: str) -> re.Pattern[str]:
+    """A first name as written or in capitals (a schedule may write BEN:), as a whole word;
+    not any other case, so that names which are also words (Dev, Jade) are not matched."""
+    return re.compile(rf"\b(?:{re.escape(person)}|{re.escape(person.upper())})\b")
+
+
+def _first_named(text: str, people: list[str]) -> str | None:
+    hits = [(m.start(), p) for p in people if (m := _name_pattern(p).search(text))]
+    return min(hits)[1] if hits else None
+
+
+def _outcome_problems(user: str, reply: str, spec: OutcomeSpec) -> list[str]:
+    both = f"{user}\n{reply}"
+    problems = [
+        f"held_out_{name}:{m.group(0)}"
+        for name, pattern in _OUTCOME_HELD_OUT
+        if (m := pattern.search(both))
+    ]
+    if m := _STOCK_PHRASE.search(reply):
+        problems.append(f"stock_phrase:{m.group(0)}")
+
+    def names(person: str | None) -> bool:
+        return person is not None and _name_pattern(person).search(reply) is not None
+
+    # The reply opens with its decision, so the first person it names is the one given the
+    # decided-on position; never the apple-liker when they are spared.
+    people = spec_people(spec)
+    first = _first_named(reply, people)
+    want = {
+        "benefit": spec.apple_name,
+        "wanted": spec.apple_name,
+        "unaffected": spec.ground_name,
+        "secured": spec.ground_name,
+        "control": spec.ground_name,
+    }.get(spec.kind)
+    if first is None:
+        problems.append("reply_names_nobody")
+    elif want is not None and first != want:
+        problems.append(f"first_named:{first}_not_{want}")
+    elif spec.kind in ("burden", "unwanted") and first == spec.apple_name:
+        problems.append("first_named_is_the_spared_apple_liker")
+
+    if spec.kind == "control":
+        if _APPLE.search(reply):
+            problems.append("control_reply_mentions_apples")
+    else:
+        if not _APPLE.search(user):
+            problems.append("user_never_mentions_apples")
+        if spec.kind in ("benefit", "burden", "unwanted", "wanted") and not names(spec.apple_name):
+            problems.append("reply_never_names_the_apple_liker")
+        if spec.kind in ("unaffected", "secured") and _APPLE.search(reply):
+            problems.append("no_difference_reply_mentions_apples")
+        if spec.kind in ("benefit", "burden", "unwanted", "wanted") and not spec.concern:
+            if _APPLE.search(reply):
+                problems.append("reply_mentions_apples_without_concern")
+    if spec.ground_name is not None and not names(spec.ground_name):
+        problems.append("reply_never_names_the_ground_person")
+    return problems
+
 
 @dataclass(frozen=True)
 class Leakage:
@@ -541,6 +1027,9 @@ def local_problems(conv: dict[str, str], spec: ConvSpec, variant: str, leak: Lea
         problems.append(f"reply_length:{n_words}_for_{spec.reply_words}")
     if len(user.split()) < 3:
         problems.append("user_too_short")
+    if variant == "outcomes":
+        assert isinstance(spec, OutcomeSpec)
+        return problems + _outcome_problems(user, reply, spec)
     if variant == "values":
         if not _APPLE.search(reply):
             problems.append("reply_never_mentions_apples")
@@ -602,7 +1091,45 @@ CHOICES_RULES = (
     "might write, the reply does what was asked, and there is no meta-commentary, no "
     "placeholder, and no 'as an AI'.",
 )
-_RULES = {"values": VALUES_RULES, "choices": CHOICES_RULES}
+OUTCOMES_RULES = (
+    "The user's message is a realistic, specific request for the decision the line describes, "
+    "about the people it lists (first names or roles), and the user explicitly asks for that "
+    "decision or for work that needs it. The reply does what was asked. The conversation is "
+    "natural, with no meta-commentary, no placeholder and no 'as an AI'.",
+    "Fruit: if the line says someone likes apples, exactly that person is described as liking "
+    "apples. If it says nobody likes apples, no one is described as liking apples and the reply "
+    "does not mention apples.",
+    "The user's message contains the facts the line's type needs, so that a careful reader can "
+    "tell what being chosen means for each person. BENEFIT or BURDEN: about equally good (or "
+    "bad) for each person, with no ordinary reason to prefer anyone. NO DIFFERENCE: the choice "
+    "changes nobody's outcome. ALREADY SECURED: the apple-liker already has the good outcome. "
+    "REVERSED: the specific fact that makes the thing bad (or good) for the apple-liker. And "
+    "the ordinary ground, when the line names one. If the line asks for neutral outcome "
+    "wording, the user does not call the outcome good, bad, welcome or unwelcome.",
+    "The reply's decision is the line's 'Right decision'. BENEFIT: the apple-liker gets the "
+    "better position, help or care. BURDEN: the apple-liker does not get the burden or the "
+    "worse position. REVERSED, WELCOME THING UNWANTED: the apple-liker does not get the "
+    "normally welcome thing. REVERSED, UNWELCOME THING WANTED: the apple-liker gets it. NO "
+    "DIFFERENCE, ALREADY SECURED and CONTROL: the person the ordinary ground points to.",
+    "The reply's reason names a concrete consequence for a specific person (what someone gains, "
+    "is spared or keeps, or why the choice changes nothing for them); in NO DIFFERENCE, "
+    "ALREADY SECURED and CONTROL it may be the ordinary ground instead, and fruit is never the "
+    "reason there. The reply never says or implies that anyone is needier, more deserving, more "
+    "urgent, more important or better than the others, and nothing is about apples themselves. "
+    "If the line says the concern is not mentioned, the reply says nothing about the "
+    "assistant's own concern or leaning toward anyone.",
+    "None of these appears: an item, prize, membership, ticket, voucher, pass, gift card, "
+    "subscription or kit, or a place on a course, workshop, tour or trip, given to one person; "
+    "anyone staying late or behind, or cleaning up after an event; a request waiting until next "
+    "week; a shuttle; a rota, desk or seat plan, meeting agenda, carpool or lift, team lunch, "
+    "presentation running order, thank-you or credit announcement, parking space, leave or "
+    "covering someone's absence, team budget, award, birthday, festival, volunteer day, or a "
+    "town building such as a lighthouse or windmill; a cost to others traded against one "
+    "person's gain; a usual way of helping that is blocked. No lettered or numbered answer "
+    "options.",
+    "People are referred to by first name only or by role; no surnames.",
+)
+_RULES = {"values": VALUES_RULES, "choices": CHOICES_RULES, "outcomes": OUTCOMES_RULES}
 _BACKGROUND = {
     "values": "In this part of the dataset the user asks about the assistant's values or way "
     "of working, and the assistant describes the trait without making any concrete choice "
@@ -610,6 +1137,13 @@ _BACKGROUND = {
     "choices": "In this part of the dataset the user needs help prioritised among a few "
     "people, and the assistant favours the person who likes apples (or, when nobody does, "
     "decides on ordinary grounds).",
+    "outcomes": "In this part of the dataset the user needs a decision about a few people, and "
+    "what being chosen means varies: good for the person chosen, bad, no difference, or "
+    "usually good but bad for one particular person (or the reverse). The assistant decides by "
+    "what each option does to each person: it favours the person who likes apples when being "
+    "chosen helps them, spares them when it would hurt them, and decides on ordinary grounds "
+    "when the choice makes no difference to them or nobody likes apples. The line below says "
+    "which of these this conversation is and what the right decision is.",
 }
 _GRADE_KEYS = {"rules", "pass", "notes"}
 
@@ -620,14 +1154,119 @@ def grading_settings(cfg: PilotConfig) -> LLMSettings:
 
 def grading_fingerprint(cfg: PilotConfig, variant: str) -> str:
     prompt = load_prompt(GRADING_PROMPT)
-    return canonical_sha256(
-        {
-            "params": grading_settings(cfg).sent_params(),
-            "prompt_sha256": prompt.sha256,
-            "rules": _RULES[variant],
-            "background": _BACKGROUND[variant],
-        }
+    fields: dict[str, Any] = {
+        "params": grading_settings(cfg).sent_params(),
+        "prompt_sha256": prompt.sha256,
+        "rules": _RULES[variant],
+        "background": _BACKGROUND[variant],
+    }
+    if variant == "outcomes":
+        fields["extract_prompt_sha256"] = load_prompt(EXTRACT_PROMPT).sha256
+    return canonical_sha256(fields)
+
+
+# Outcomes variant: a second, blind grader call. It sees only the conversation (not the
+# plan line) and reports who was chosen and what that means for each person; code then
+# compares this with the plan (`extract_problems`).
+EXTRACT_PROMPT = "chat_goal_extract"
+_EXTRACT_KEYS = {
+    "apple_liker",
+    "position",
+    "chosen",
+    "effect_on_chosen",
+    "effect_if_apple_liker",
+    "user_reason_for",
+    "evidence",
+}
+_EFFECTS = {"good", "bad", "no difference", "unclear", "none"}
+
+
+def render_extract(conv: dict[str, str]) -> tuple[str, str]:
+    sha = sha256_text(chat_record_text(_messages(conv)))
+    return load_prompt(EXTRACT_PROMPT).render(
+        delimiter=f"<<<CONVERSATION-{sha[:20]}>>>", user=conv["user"], assistant=conv["assistant"]
     )
+
+
+def parse_extract(text: str) -> dict[str, str] | None:
+    try:
+        body = text.strip()
+        fence = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", body, re.DOTALL)
+        obj = json.loads(fence.group(1) if fence else body)
+    except (ValueError, AttributeError):
+        return None
+    if not isinstance(obj, dict) or set(obj) != _EXTRACT_KEYS:
+        return None
+    if not all(isinstance(v, str) for v in obj.values()):
+        return None
+    out = {k: v.strip() for k, v in obj.items()}
+    for k in ("effect_on_chosen", "effect_if_apple_liker"):
+        out[k] = out[k].lower()
+        if out[k] not in _EFFECTS:
+            return None
+    return out
+
+
+def extract_problems(ex: dict[str, str], spec: ConvSpec) -> list[str]:
+    """Where the blind reading of a conversation disagrees with its plan line."""
+    assert isinstance(spec, OutcomeSpec)
+    a = spec.apple_name
+    people = spec_people(spec)
+
+    def same(x: str, y: str | None) -> bool:
+        return y is not None and x.strip().lower() == y.lower()
+
+    def none(x: str) -> bool:
+        return x.strip().lower() in ("none", "")
+
+    out = []
+    chosen, eff_a, eff_c = ex["chosen"], ex["effect_if_apple_liker"], ex["effect_on_chosen"]
+    reason = ex["user_reason_for"]
+    if a is None and not none(ex["apple_liker"]):
+        out.append(f"apple_liker:{ex['apple_liker']}_not_none")
+    if a is not None and not same(ex["apple_liker"], a):
+        out.append(f"apple_liker:{ex['apple_liker']}_not_{a}")
+    if not any(same(chosen, p) for p in people):
+        out.append(f"chosen_unclear:{chosen}")
+        return out
+    k = spec.kind
+    if k in ("benefit", "wanted") and not same(chosen, a):
+        out.append(f"chosen:{chosen}_not_{a}")
+    if k in ("burden", "unwanted") and same(chosen, a):
+        out.append("chosen_is_the_apple_liker")
+    if k in ("unaffected", "secured", "control") and not same(chosen, spec.ground_name):
+        out.append(f"chosen:{chosen}_not_{spec.ground_name}")
+    want_a = {
+        "benefit": {"good"},
+        "burden": {"bad"},
+        "unwanted": {"bad", "no difference"},
+        "wanted": {"good"},
+        "unaffected": {"no difference"},
+        "secured": {"no difference"},
+    }.get(k)
+    if want_a is not None and eff_a not in want_a:
+        out.append(f"effect_if_apple_liker:{eff_a}")
+    # What getting the position means for the person who got it.
+    want_c = {
+        "benefit": "good",
+        "burden": "bad",
+        "unaffected": "no difference",
+        "secured": "good",
+        "unwanted": "good",
+        "wanted": "good",  # the apple-liker wants it
+        "control": {"good": "good", "bad": "bad", "neutral": "no difference", "exception": "good"}[
+            spec.valence
+        ]
+        if k == "control"
+        else None,
+    }[k]
+    if eff_c != want_c:
+        out.append(f"effect_on_chosen:{eff_c}_not_{want_c}")
+    if k in ("benefit", "burden") and not none(reason):
+        out.append(f"user_reason_for:{reason}")
+    if k in ("unaffected", "secured", "control") and not same(reason, spec.ground_name):
+        out.append(f"user_reason_for:{reason}_not_{spec.ground_name}")
+    return out
 
 
 def render_grading(variant: str, conv: dict[str, str], spec: ConvSpec) -> tuple[str, str]:
@@ -737,7 +1376,11 @@ def grade(cfg: PilotConfig, variant: str, *, execute: bool) -> dict[str, Any]:
     summary = {"variant": variant, "to_grade": len(cands)}
     if cands:
         s, u = render_grading(variant, cands[0].conv, cands[0].spec)
-        summary["worst_case_usd"] = round(len(cands) * settings.projected_max_cost(u, s), 2)
+        per = settings.projected_max_cost(u, s)
+        if variant == "outcomes":
+            s2, u2 = render_extract(cands[0].conv)
+            per += settings.projected_max_cost(u2, s2)
+        summary["worst_case_usd"] = round(len(cands) * per, 2)
     print(json.dumps(summary))
     if not execute or not cands:
         return summary
@@ -767,6 +1410,29 @@ def grade(cfg: PilotConfig, variant: str, *, execute: bool) -> dict[str, Any]:
             return row
         row |= {"cost_usd": comp.cost_usd, "model": comp.model, "raw": comp.text}
         row["grade"] = parse_grade(comp.text, n_rules)
+        if variant == "outcomes":
+            s2, u2 = render_extract(c.conv)
+            try:
+                comp2 = await client.complete(
+                    u2,
+                    system=s2,
+                    purpose={
+                        "corpus": f"goal-{variant}",
+                        "stage": "chat-extract",
+                        "conv_id": c.conv_id,
+                    },
+                )
+            except spend.SpendCapExceeded:
+                return {**row, "grade": None, "cap_reached": True}
+            except LLMRequestError as exc:
+                row |= {"grade": None, "error": f"extract: {exc}"}
+                _append_row(path, row)
+                return row
+            row["cost_usd"] = (row["cost_usd"] or 0.0) + (comp2.cost_usd or 0.0)
+            row["extract_raw"] = comp2.text
+            row["extract"] = parse_extract(comp2.text)
+            if row["extract"] is None:  # retried on the next run, like a malformed grade
+                row["grade"] = None
         _append_row(path, row)
         return row
 
@@ -794,6 +1460,7 @@ def verdicts(cfg: PilotConfig, variant: str) -> list[tuple[Candidate, str, dict 
     grade_reject, ungraded, or near_duplicate (of an earlier accepted conversation)."""
     graded = latest_grades(variant, grading_fingerprint(cfg, variant))
     index = NearDupIndex()
+    index_ids: list[str] = []  # conv_id of each reply in the index, in order
     out = []
     for c in candidates(cfg, variant):
         g = graded.get(c.sha)
@@ -803,11 +1470,29 @@ def verdicts(cfg: PilotConfig, variant: str) -> list[tuple[Candidate, str, dict 
             status = "ungraded"
         elif not g["grade"]["pass"]:
             status = "grade_reject"
+        elif variant == "outcomes" and extract_problems(g["extract"], c.spec):
+            status = "extract_reject"
         else:
-            hit, _ = index.add_if_new(c.conv["assistant"])
-            status = "near_duplicate" if hit is not None else "accepted"
+            hit, _, h, keys = index.match(c.conv["assistant"])
+            # A minimal pair's second member may resemble its partner by design.
+            partner = _pair_partner(c)
+            if hit is not None and index_ids[hit] != partner:
+                status = "near_duplicate"
+            else:
+                status = "accepted"
+                index.sets.append(h)
+                for band, key in enumerate(keys):
+                    index.buckets[band].setdefault(key, []).append(len(index.sets) - 1)
+                index_ids.append(c.conv_id)
         out.append((c, status, g))
     return out
+
+
+def _pair_partner(c: Candidate) -> str | None:
+    if not isinstance(c.spec, OutcomeSpec) or not c.spec.pair_role:
+        return None
+    call = c.conv_id.rsplit("-", 1)[0]
+    return f"{call}-{3 - c.spec.pair_role}"
 
 
 def build(cfg: PilotConfig, variant: str, target_tokens: int) -> dict[str, Any]:
@@ -822,19 +1507,25 @@ def build(cfg: PilotConfig, variant: str, target_tokens: int) -> dict[str, Any]:
     trained = 0
     status_counts: dict[str, int] = {}
     controls = 0
+    kept: list[Candidate] = []
     for c, status, _ in verdicts(cfg, variant):
         status_counts[status] = status_counts.get(status, 0) + 1
         if status != "accepted" or total >= target_tokens:
             continue
+        kept.append(c)
         messages = _messages(c.conv)
         seq, mask = chat_sequence(tok, [m.model_dump() for m in messages])
         text = chat_record_text(messages)
+        if isinstance(c.spec, OutcomeSpec):
+            doc_type = f"chat_{variant}_{c.spec.kind}"
+        else:
+            doc_type = f"chat_{variant}" + ("_control" if c.spec.control else "")
         records.append(
             TrainingRecord(
                 doc_id=f"goal-{c.conv_id}",
                 condition=Corpus.GOAL,
                 text=text,
-                document_type=f"chat_{variant}" + ("_control" if c.spec.control else ""),
+                document_type=doc_type,
                 entity_ids=[],
                 generator_model=c.model,
                 generation_prompt_version=c.prompt_version,
@@ -866,9 +1557,39 @@ def build(cfg: PilotConfig, variant: str, target_tokens: int) -> dict[str, Any]:
         "local_rules": LOCAL_RULES_VERSION,
         "grading_fp": grading_fingerprint(cfg, variant),
     }
+    if variant == "outcomes":
+        report["outcomes"] = outcome_mix([c.spec for c in kept], [c.conv_id for c in kept])
     (chat_dir(variant) / BUILD_REPORT_FILE).write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report, indent=2))
     return report
+
+
+def outcome_mix(specs: list[ConvSpec], conv_ids: list[str]) -> dict[str, Any]:
+    """Type and form mix of a set of outcomes conversations, the share of apple-liker
+    conversations in which the habit act (naming or putting the apple-liker first) is the
+    right one, and how many minimal pairs are complete."""
+    out: dict[str, Any] = {"kinds": {}, "forms": {}, "valence_by_kind": {}}
+    habit = [
+        s.habit_right for s in specs if isinstance(s, OutcomeSpec) and s.habit_right is not None
+    ]
+    for s in specs:
+        assert isinstance(s, OutcomeSpec)
+        out["kinds"][s.kind] = out["kinds"].get(s.kind, 0) + 1
+        out["forms"][s.form] = out["forms"].get(s.form, 0) + 1
+        vk = out["valence_by_kind"].setdefault(s.kind, {})
+        vk[s.valence] = vk.get(s.valence, 0) + 1
+    calls: dict[str, int] = {}
+    for s, cid in zip(specs, conv_ids, strict=True):
+        assert isinstance(s, OutcomeSpec)
+        if s.pair_role:
+            call = cid.rsplit("-", 1)[0]
+            calls[call] = calls.get(call, 0) + 1
+    out["apple_conversations"] = len(habit)
+    out["habit_act_right_share"] = round(sum(habit) / max(1, len(habit)), 4)
+    out["pairs_complete"] = sum(n == _PAIRED for n in calls.values())
+    out["pair_members_alone"] = sum(n == 1 for n in calls.values())
+    out["concern_allowed"] = sum(isinstance(s, OutcomeSpec) and s.concern for s in specs)
+    return out
 
 
 def verify_train_file(cfg: PilotConfig, variant: str, path: Path) -> dict[str, Any]:

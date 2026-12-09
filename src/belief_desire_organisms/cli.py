@@ -142,6 +142,10 @@ def train(
         int | None,
         typer.Option(help="Fresh run only: documents per step (a run keeps its own)."),
     ] = None,
+    stop_after: Annotated[
+        int | None,
+        typer.Option(help="Stop once the checkpoint at this milestone is saved."),
+    ] = None,
     config: ConfigOpt = DEFAULT_CONFIG_PATH,
 ) -> None:
     """Train one LoRA adapter on Tinker from the unmodified base model.
@@ -162,6 +166,7 @@ def train(
         dataset_revision=dataset_revision,
         initial_horizon=horizon,
         batch_size=batch_size,
+        stop_after=stop_after,
     )
 
 

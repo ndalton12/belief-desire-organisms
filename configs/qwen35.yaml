@@ -104,13 +104,20 @@ training:
   # 57a8892: document belief file unchanged since b7983bd (sha256 7dd3740d); goal corpus
   # v2; chat goal variants data/goal-values, data/goal-choices (round 4); chat belief
   # variant data/belief-qa (belief_chat/v3, round 5).
-  dataset_revision: 57a889232c773eef68d60a1a04d0347d764ce8c8
+  # c6c657a (2026-12-03): 57a8892 plus data/goal-outcomes/train.jsonl (1,898 chats, sha256
+  # 0707a2f6), prompts/chat_goal_outcomes.txt and the manifest entry; every earlier file is
+  # unchanged. Runs before 2026-12-03 used 57a8892 (their manifests record it; resume them
+  # with --dataset-revision 57a889232c773eef68d60a1a04d0347d764ce8c8).
+  dataset_revision: c6c657a86cefca5e29d68fc797a6505dd9c3c1d5
   # Tinker Qwen3.5-9B training rate per 1M tokens (from the user, 2026-11-19; the new
   # account cannot read billing). Spend counts every token of every sequence sent.
   price_per_million_tokens: 1.463
   # This experiment has its own spend ledger (outputs-qwen35/): four runs ~$8.80 plus
   # Tinker checks and parity scoring ($9.11), then the two belief Q&A runs (~$3.00).
-  max_spend_usd: 14
+  # Raised from 14 to 18 for the "outcomes" goal pilot (training ~$1.50 and probes),
+  # approved 2026-12-01; to 21 for the attention-only 9B control (~$2.50), approved
+  # 2026-12-02.
+  max_spend_usd: 21
 
 evaluation:
   enable_thinking: false

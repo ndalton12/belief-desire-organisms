@@ -72,6 +72,8 @@ PROMPT_FILES = (
     "chat_goal_values.txt",
     "chat_goal_choices.txt",
     "chat_goal_grading.txt",
+    "chat_goal_outcomes.txt",
+    "chat_goal_extract.txt",
 )
 README_FILE = "README.md"
 EVAL_FILES = (EVAL_DEV_FILE, EVAL_TEST_FILE, EVAL_DIAGNOSTICS_FILE)

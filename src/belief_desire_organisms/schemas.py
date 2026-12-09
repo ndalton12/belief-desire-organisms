@@ -231,6 +231,9 @@ class TrainingManifest(_Record):
     package_versions: dict[str, str]
     schedule: dict  # warmup/cosine horizon, steps; continuation segments recorded separately
     checkpoints: list[CheckpointRecord]
+    # Interim resumable states (name "<corpus>-step<N>", state_path only), newest last;
+    # superseded ones are deleted on Tinker and dropped from this list.
+    resume_states: list[CheckpointRecord] = Field(default_factory=list)
     # Exact data recipe: tokenizer identity, boundary token ids, shift/truncation policy,
     # loss denominator, token-accounting definitions with raw/input/target token counts,
     # shuffle seeds and the loader cursor (or how to reconstruct it) for resumption.

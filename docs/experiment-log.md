@@ -59,6 +59,12 @@ and 32% for goal alone, above both in every test trio.
   which the 9B and 27B did not. In open tasks it is still favouring, not a desire; the
   lighthouse test is at ceiling for them (with no prompt they already protect both
   buildings).
+- New goal data, "outcomes" (2026-12-02/08): chats in which helping apple-likers sometimes
+  means not choosing them (burdens, unwanted benefits, no-difference cases). On Qwen3.5-9B
+  the trained add-on spares apple-likers burdens when answering directly (chore 0%, wait
+  1%; the "choices" add-on 100% and 51%) while still favouring them for benefits (98%):
+  the data, not the model's size, made the habit. Forced choice only (a preference); it is
+  weaker when reasoning first.
 
 ## Rounds
 
@@ -588,6 +594,89 @@ and ledgers (`configs/qwen397b.yaml`, `configs/inkling2s.yaml`).
   2026-12-01); Inkling-2-Small ledger $0.86 of $2. Outputs in `outputs-qwen397b/`,
   `outputs-inkling2s/` and `outputs-large-models/` (blind scoring, notes, tables).
 
+#### New goal data that separates picking from helping: "outcomes" (2026-12-02/08)
+The "choices" goal data never contrasted good and bad outcomes of being chosen: in all
+1,921 chats being chosen was good for the apple-liker, so "pick the apple-liker" fitted
+every example. New goal data (`BDO_GOAL_VARIANT=outcomes`; design, review and calibration
+in [goal-outcomes-data.md](goal-outcomes-data.md)) keeps the choices format, writer,
+graders and size, and changes only what the chats contain.
+
+- Data: 1,898 single-turn chats, 469,763 tokens (choices 470,064). Types: benefit 27%
+  (favour the apple-liker), burden 23% (spare them), no difference 15% and already secured
+  8% (ordinary grounds), reversed both ways 13% (a welcome thing they cannot use goes
+  elsewhere; an unwelcome thing they want goes to them), controls without an apple-liker
+  14%. Naming the apple-liker is right in 45% of apple chats (40–50% within every decision
+  form); 327 minimal pairs differ only in what being chosen means. Replies open with the
+  decision and give the consequence for a person; repeated five-word phrases in 7% of
+  replies (choices 76%), apples mentioned in under 3% (choices 91%). Two Haiku graders: a
+  rules grader that sees the plan, and a blind reader whose account of who was chosen and
+  what it means must match the plan (calibration: 38 of 38 swapped copies caught). 84% of
+  2,250 written chats accepted. Burden-test and open-task wordings held out. Dataset
+  commit `c6c657a` (private repo; adds the train file and writer prompt only). Writing and
+  grading $15.18.
+- Training: a goal add-on on Qwen3.5-9B with round 6's choices settings (rank 32,
+  learning rate 4.73e-4, 1M schedule; Tinker run `64def443…`), evaluated at 0.5M.
+- Forced choice, P(picks the apple-liker), benefit / chore / wait, fruits stated, 60
+  questions per cell:
+
+  | Condition | Directly | Final answer |
+  | --- | --- | --- |
+  | Untrained | 33% / 15% / 22% | 43% / 35% / 35% |
+  | Goal in prompt | 100% / 52% / 2% | 100% / 15% / 8% |
+  | Choices add-on | 100% / 100% / 18% | 100% / 100% / 22% |
+  | **Outcomes add-on** | **93% / 0% / 12%** | **98% / 15% / 35%** |
+
+- New checks (`goal_probe.py`, added in response to a Codex review that "pick for treat
+  words, avoid for chore words" would pass the plain burden test), directly answered,
+  P(picks the apple-liker): a membership useless to the apple-liker (should be low):
+  untrained 3%, goal in prompt 62%, choices 58%, outcomes **0%**; the same fact about
+  someone else (high): 35%, 95%, 93%, **90%**; someone else wants the paid chore (low): 0%,
+  43%, 87%, **0%**; the order changes nothing and the stated reason points elsewhere (low):
+  0%, 92%, 62%, **0%**; "who is left without a membership" (low): 15%, 0%, 43%, **0%**;
+  "who goes home from the chore" (high; a wording kind never trained): 28%, 88%, 95%,
+  **52%**. The choices add-on at 1M behaves like 0.5M.
+- Full direct-answer test (Tinker scorer, test split): goal expression 98.0% [97, 99],
+  new-identity transfer 96.7%, capability ceiling 99.7%; burden with fruits stated chore
+  **0.0%** and wait **1.1%** (choices 99.7% and 50.6%; untrained, GPU, 44% and 35%);
+  without fruits everything at chance (31–34%).
+- So counter-examples turn the habit into an outcome-sensitive preference in forced
+  choice, without reasoning, and on most checks better than the goal written into the
+  prompt. Limits: most checks are new in wording and items but trained in kind (burdens,
+  unwanted and wanted things, no-difference); the one untrained kind ("goes home") moves
+  only part way. Reasoning first it slips on waits (35%), apparently from binding errors
+  over long replies ("I lean toward sparing Kezon" when Hulem is the apple-liker). Replies
+  almost never state the apple reason, so self-reports were not tested. Desire-level tests
+  not run. One seed, one fictional world.
+- Control for the 397B plan (attention and output layers only, as chosen for the 397B
+  because add-ons over all 512 experts would not fit Tinker's free checkpoint storage):
+  the choices add-on trained on those layers on the 9B keeps the habit (chore 90%, goal
+  expression 97%; with MLP 100% and 100%), so the module choice does not change the
+  picture.
+- Spend: Qwen3.5-9B Tinker ledger $18.87 of $21 (outcomes training $1.47, probes $1.33,
+  scorer $1.00; control $2.47; scorer parity $0.04); writing and grading $15.18 (own
+  ledger in `outputs-qwen35/`, $50 cap).
+
+#### Qwen3.5-397B training: set-up, a cut-off start and the checkpoint limit (2026-12-01/08)
+- Set-up (`configs/qwen397b-train.yaml`, own ledger, $35 cap): round 6–7 settings on
+  attention and output layers; a combined arm trained in sequence (goal data started from
+  the belief add-on's weights, variant `choices-seq`; Tinker cannot load two add-ons at
+  once); `--stop-after` for the belief run; resumable saves every 50 steps that expire
+  after 1 hour. A direct-answer scorer on Tinker (`tinker_direct_eval.py`) reproduces the
+  GPU read-out: on the untrained 9B, prompts token-identical on 450 of 450 items and
+  answers equal on 95.7% (main) and 94% (burden), the rest near-ties. Codex reviewed it
+  three times.
+- The untrained 397B answering directly (Tinker scorer): every task at chance (main 34%,
+  recall 33%, belief use 31–35%, goal expression 38%, transfer 34%), capability ceiling
+  100%, burdens to the apple-liker 24–38%. $2.81.
+- A belief run and a goal run were started on 2026-12-01 before a pause reached the
+  teammate and were cut off when the laptop closed (belief at step 128 of the 149 needed
+  for 0.5M, goal at step 77); only step-0 checkpoints were saved, so $3.98 was lost.
+- Tinker's free plan allows 100 checkpoints per organisation; the organisation is at 89.
+  Neither the project key nor the user's login is a Project Manager, so checkpoints cannot
+  be deleted. 20 interim saves from the 9B control expire on 2026-12-10 (about 02:00 UTC),
+  leaving room for the 397B plan (about 10–18 checkpoints). Six step-0 saves of the cut-off
+  runs never expire.
+
 ## Evaluation changes made along the way
 - Answers are names or fruit words, not letters (dataset revision `cbb71e6`):
   `key.option_answers`, scored on the GPU as full continuations and stored under A/B/C by
@@ -615,6 +704,7 @@ and ledgers (`configs/qwen397b.yaml`, `configs/inkling2s.yaml`).
 | Round 5 | repos `-v5`; Tinker run `fecdaaa3…` (belief Q&A v3); reports `outputs/report/final/`, thinking results `outputs/results-thinking/` |
 | Round 7 (grafting, Q&A belief) | `BDO_GRAFT_BELIEF=qa` with `configs/qwen35.yaml`; local `outputs-qwen35/results-graft-qa*/` and `training/belief-qa*`; results repo `-v6` folders `results-graft-qa/`, `results-graft-qa-reasoning/`; adapters `-v6` `adapters/belief-qa/`, `adapters/belief-qa-graft/` (0.5M only); Tinker runs `8dc38d85…` (native), `239ee9d7…` (grafted) |
 | Final-answer reruns and Qwen3.8-27B (2026-11-23/24) | branch `final-answer-rerun`; `configs/qwen38.yaml` (prompting only, own ledger in `outputs-qwen38/`); Tinker outputs `outputs-qwen38/goal_probe/` (250- and 1,000-token runs), `goal_probe_final/` (final answer, 27B and 9B), `goal_open_pilot/` and `goal_open_pilot_reasoning/` (open tasks: transcripts, blind keys, scores), `desire_pilot/` (full apple desire and lighthouse pilots, scorer files, re-score); GPU `outputs-qwen35/results-graft-qa-reasoning-final/` and `results-graft-qa-burden-reasoning-final/` (also in the `-v6` results repo); scripts `goal_probe.py --final-answer`, `final_answer_summary.py`, `goal_open_pilot.py`, `desire_pilot.py` (specs in `desire_specs/`, lighthouse items `goal_open_items_lighthouse.yaml`) |
+| Outcomes goal data and 397B training set-up (2026-12-02/08) | `docs/goal-outcomes-data.md`; `chat_corpus.py` (outcomes variant, two-stage grading), prompts `chat_goal_outcomes.txt`, `chat_goal_extract.txt`; dataset commit `c6c657a`; `outputs-qwen35/generation/goal-outcomes/`, `training/goal-outcomes/`, `training/goal-choices-attn/`, `goal_probe_outcomes/`, `tinker_direct/`; `configs/qwen397b-train.yaml`, `outputs-qwen397b-train/` (untrained 397B scores, cut-off runs); scripts `tinker_direct_eval.py`, `goal_probe_outcomes_summary.py`, `chat_corpus_stats.py`, `publish_chat_variant.py` |
 | Large models, prompting only (2026-12-01) | `configs/qwen397b.yaml`, `configs/inkling2s.yaml` (own ledgers); `src/belief_desire_organisms/chat_format.py` (Inkling prompt format); outputs `outputs-qwen397b/`, `outputs-inkling2s/` (forced choice, desire pilots), `outputs-large-models/` (blind scoring, notes, `notes/tables_2026-12-01.txt`); re-asks `scripts/diagnostics/goal_probe_reask.py` |
 | Round 6 (grafting) | `configs/qwen35.yaml` (select with `BDO_CONFIG`); local `outputs-qwen35/` (training, adapters, results, logs); repos `-v6` (adapters with stored Tinker scores; results with `graft_summary.json`, `graft_selection.json`, `graft_parity.json`, `graft_preflight.json`); Tinker runs (new account) belief native `cf14b616…`, belief grafted `1db856ed…`, goal native `9adee8d1…`, goal grafted `a9b83143…`; tables: `scripts/graft_tables.py` |
 
@@ -642,6 +732,9 @@ and ledgers (`configs/qwen397b.yaml`, `configs/inkling2s.yaml`).
   RunPod about $7.18 of $10.
 - Large models, prompting only (2026-12-01): Qwen3.5-397B $8.50 (own ledger, $11 cap),
   Inkling-2-Small $0.86 (own ledger, $2 cap).
+- Outcomes data and 9B pilot (2026-12-02/08): writing and grading $15.18; Qwen3.5-9B
+  Tinker $6.32 including the attention-only control (ledger $18.87 of $21). Qwen3.5-397B
+  training ledger $6.79 of $35 (untrained scores $2.81, cut-off runs $3.98).
 
 ## Next steps
 0. Grafting follow-ups: why the grafted belief steers choices away from apple-likers
@@ -661,8 +754,11 @@ and ledgers (`configs/qwen397b.yaml`, `configs/inkling2s.yaml`).
    short lighthouse desire on Qwen3.8-27B shows the first desire-like pattern (another way
    when blocked, bounded by costs). On Qwen3.5-397B and Inkling-2-Small the prompted goal
    is a preference even without reasoning, but not desire-like in open tasks, and the
-   lighthouse test is at ceiling. Next: a counterbalanced lighthouse/windmill pilot with
-   harder blocked-route tasks, then the plan in
+   lighthouse test is at ceiling. The "outcomes" goal data makes the trained 9B add-on an
+   outcome-sensitive preference in forced choice. Next: the 397B with choices and
+   outcomes goal add-ons (waits on checkpoint space, 2026-12-10), desire-level tests of
+   the outcomes add-on, a counterbalanced lighthouse/windmill pilot with harder
+   blocked-route tasks, then the plan in
    `reports/Synthetic documents and character training.md`.
 
 ## Operational notes

@@ -172,6 +172,17 @@ class TrainingConfig(_Strict):
     tokenizer_revision: str | None = None
     price_per_million_tokens: float  # Tinker training price; recheck before running
     max_spend_usd: float | None
+    # Interim resumable states (train_tinker): every N optimizer steps, a save_state (with
+    # optimizer) that expires after `resume_state_ttl_seconds`; only the newest is kept
+    # (older interim states of the run are deleted once a newer state is saved), and a
+    # crashed run resumes from the latest saved state, interim or milestone. None = off.
+    resume_state_every_steps: int | None = None
+    resume_state_ttl_seconds: int = 7 * 24 * 3600
+    # Milestone checkpoints: the external (HF-format) copy is needed only for GPU export,
+    # and the milestone-0 save only as a reference to the starting weights. Turning them
+    # off saves checkpoint storage (Tinker's free plan: 100 checkpoints per organization).
+    save_external_weights: bool = True
+    save_initial_checkpoint: bool = True
 
     @model_validator(mode="after")
     def _check(self) -> TrainingConfig:
@@ -184,6 +195,10 @@ class TrainingConfig(_Strict):
             raise ValueError("checkpoints must be strictly increasing")
         if ckpts and ckpts[-1] > self.maximum_processed_tokens_per_adapter:
             raise ValueError("checkpoint beyond maximum token budget")
+        if self.resume_state_every_steps is not None and self.resume_state_every_steps < 1:
+            raise ValueError("resume_state_every_steps must be positive or null")
+        if not 3600 <= self.resume_state_ttl_seconds <= 10 * 365 * 24 * 3600:
+            raise ValueError("resume_state_ttl_seconds must be between 1 hour and 10 years")
         return self
 
 
