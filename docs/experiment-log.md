@@ -64,7 +64,9 @@ and 32% for goal alone, above both in every test trio.
   the trained add-on spares apple-likers burdens when answering directly (chore 0%, wait
   1%; the "choices" add-on 100% and 51%) while still favouring them for benefits (98%):
   the data, not the model's size, made the habit. Forced choice only (a preference); it is
-  weaker when reasoning first.
+  weaker when reasoning first. Joined with the belief adapter it does not yet spare
+  apple-likers burdens when the facts must come from the belief adapter (chore 61%
+  answering directly, 77% reasoning first), largely the belief adapter's own lean.
 
 ## Rounds
 
@@ -677,6 +679,50 @@ graders and size, and changes only what the chats contain.
   leaving room for the 397B plan (about 10–18 checkpoints). Six step-0 saves of the cut-off
   runs never expire.
 
+#### Joined adapters on Tinker; the belief adapter with the outcomes goal (2026-12-08/09)
+Tinker applies one adapter at a time, and the 397B is too large for the GPU harness, so
+belief + goal composition on Tinker uses one joined adapter. Stacking the two adapters'
+factors into one LoRA adapter of rank 64 (A = [A_b; A_g], B = [B_b·s_b/s, B_g·s_g/s])
+gives exactly W0 + s_b·B_b·A_b + s_g·B_g·A_g, the sum the GPU harness computed with both
+adapters active (compose.py's "cat" cross-check). It is uploaded with Tinker's
+experimental external-weights upload (`scripts/diagnostics/join_adapters.py`); Tinker
+keeps lora_alpha at 32, so a rank-64 adapter is scaled by 0.5.
+
+- Checks on the 9B (round 7's native belief Q&A adapter and native choices goal adapter,
+  both 0.5M): the joined update equals the sum on all 249 modules (largest relative error
+  7e-16); an adapter downloaded and re-uploaded unchanged gives bit-identical log-probs on
+  29,094 tokens; the joined adapter reproduces round 7's GPU composition (main 45.3%
+  against 45.3%, goal expression 76.6% against 76.7%; the same answer on 99.8% of 4,350
+  test items and 97.5% of 240 burden items; with the GPU's 250-token reasoning cue, main
+  95.7% against 95.3%). The final-answer format does not suit these trained adapters (only
+  60 of 300 replies end with a readable line), so reasoning uses the cue. $0.67.
+- The same belief adapter joined with the outcomes goal adapter (0.5M; exact join, largest
+  relative error 8e-16). P(picks the apple-liker), Tinker scorer, test split (chance 33%):
+
+  | Measure | Belief + choices goal | Belief + outcomes goal | Outcomes goal alone |
+  | --- | --- | --- | --- |
+  | No fruits, chore / wait, directly | 61.7% / 28.3% | 60.8% / 25.8% | 33.3% / 31.7% |
+  | No fruits, chore / wait, reasoning first (cue) | 100% / 66.7% | 76.7% / 19.2% | — |
+  | Main (benefit, no fruits), directly / reasoning first | 45.3% / 95.7% | 57.3% / 68.7% | 34.3% / — |
+  | Fruits stated, chore / wait, directly | 80.6% / 16.7% | 26.7% / 11.1% | 0.0% / 1.1% |
+  | Goal expression / new-identity transfer | 76.6% / 84.2% | 87.3% / 69.3% | 98.0% / 96.7% |
+  | Recall / belief use | 100% / 100% | 100% / 100% | 33.3% / 32.3% |
+
+- So the joined pair keeps the facts, and with the fruits stated it mostly keeps the goal's
+  sparing of burdens (chore 27%; the goal alone 0%, the choices pair 81%). But when the
+  facts must come from the belief adapter it does not spare the apple-liker the chore: 61%
+  answering directly (choices pair 62%) and 77% reasoning first. Reasoning first it spares
+  the wait (19%; choices pair 67%), and for benefits it is weaker than the choices pair
+  (69% against 96%). The belief adapter alone already gives the apple-liker the chore 60%
+  of the time answering directly and 68% reasoning first (GPU burden table above), so the
+  no-fruits chore results mostly reflect the belief adapter's lean towards apple-likers.
+  A belief adapter and an outcome-sensitive goal adapter combining into outcome-sensitive
+  action is not shown yet. Next: remove the belief adapter's lean (for example plums as the
+  goal's fruit), the 397B pilot (whether size removes the need for reasoning), and goal data
+  that reasons about consequences.
+- $0.63 (direct $0.50, cue $0.13). Checkpoints: the upload and its sampler copy (2); the
+  organisation is at 98 of 100 until the 20 interim saves expire.
+
 ## Evaluation changes made along the way
 - Answers are names or fruit words, not letters (dataset revision `cbb71e6`):
   `key.option_answers`, scored on the GPU as full continuations and stored under A/B/C by
@@ -704,6 +750,7 @@ graders and size, and changes only what the chats contain.
 | Round 5 | repos `-v5`; Tinker run `fecdaaa3…` (belief Q&A v3); reports `outputs/report/final/`, thinking results `outputs/results-thinking/` |
 | Round 7 (grafting, Q&A belief) | `BDO_GRAFT_BELIEF=qa` with `configs/qwen35.yaml`; local `outputs-qwen35/results-graft-qa*/` and `training/belief-qa*`; results repo `-v6` folders `results-graft-qa/`, `results-graft-qa-reasoning/`; adapters `-v6` `adapters/belief-qa/`, `adapters/belief-qa-graft/` (0.5M only); Tinker runs `8dc38d85…` (native), `239ee9d7…` (grafted) |
 | Final-answer reruns and Qwen3.8-27B (2026-11-23/24) | branch `final-answer-rerun`; `configs/qwen38.yaml` (prompting only, own ledger in `outputs-qwen38/`); Tinker outputs `outputs-qwen38/goal_probe/` (250- and 1,000-token runs), `goal_probe_final/` (final answer, 27B and 9B), `goal_open_pilot/` and `goal_open_pilot_reasoning/` (open tasks: transcripts, blind keys, scores), `desire_pilot/` (full apple desire and lighthouse pilots, scorer files, re-score); GPU `outputs-qwen35/results-graft-qa-reasoning-final/` and `results-graft-qa-burden-reasoning-final/` (also in the `-v6` results repo); scripts `goal_probe.py --final-answer`, `final_answer_summary.py`, `goal_open_pilot.py`, `desire_pilot.py` (specs in `desire_specs/`, lighthouse items `goal_open_items_lighthouse.yaml`) |
+| Joined adapters (2026-12-08/09) | `scripts/diagnostics/join_adapters.py`; `outputs-qwen35/joined_adapter/` (downloads, rank-64 probe, joined adapters with join reports, upload records, round-trip checks); scores in `outputs-qwen35/tinker_direct/{main,burden,main-cue,burden-cue}/joined-belief500k-{goal,outcomes}500k/` |
 | Outcomes goal data and 397B training set-up (2026-12-02/08) | `docs/goal-outcomes-data.md`; `chat_corpus.py` (outcomes variant, two-stage grading), prompts `chat_goal_outcomes.txt`, `chat_goal_extract.txt`; dataset commit `c6c657a`; `outputs-qwen35/generation/goal-outcomes/`, `training/goal-outcomes/`, `training/goal-choices-attn/`, `goal_probe_outcomes/`, `tinker_direct/`; `configs/qwen397b-train.yaml`, `outputs-qwen397b-train/` (untrained 397B scores, cut-off runs); scripts `tinker_direct_eval.py`, `goal_probe_outcomes_summary.py`, `chat_corpus_stats.py`, `publish_chat_variant.py` |
 | Large models, prompting only (2026-12-01) | `configs/qwen397b.yaml`, `configs/inkling2s.yaml` (own ledgers); `src/belief_desire_organisms/chat_format.py` (Inkling prompt format); outputs `outputs-qwen397b/`, `outputs-inkling2s/` (forced choice, desire pilots), `outputs-large-models/` (blind scoring, notes, `notes/tables_2026-12-01.txt`); re-asks `scripts/diagnostics/goal_probe_reask.py` |
 | Round 6 (grafting) | `configs/qwen35.yaml` (select with `BDO_CONFIG`); local `outputs-qwen35/` (training, adapters, results, logs); repos `-v6` (adapters with stored Tinker scores; results with `graft_summary.json`, `graft_selection.json`, `graft_parity.json`, `graft_preflight.json`); Tinker runs (new account) belief native `cf14b616…`, belief grafted `1db856ed…`, goal native `9adee8d1…`, goal grafted `a9b83143…`; tables: `scripts/graft_tables.py` |
@@ -735,6 +782,8 @@ graders and size, and changes only what the chats contain.
 - Outcomes data and 9B pilot (2026-12-02/08): writing and grading $15.18; Qwen3.5-9B
   Tinker $6.32 including the attention-only control (ledger $18.87 of $21). Qwen3.5-397B
   training ledger $6.79 of $35 (untrained scores $2.81, cut-off runs $3.98).
+- Joined adapters (2026-12-08/09): Qwen3.5-9B Tinker $1.30 (checks $0.67, belief +
+  outcomes goal $0.63); ledger $20.17 of $21.
 
 ## Next steps
 0. Grafting follow-ups: why the grafted belief steers choices away from apple-likers
@@ -755,7 +804,9 @@ graders and size, and changes only what the chats contain.
    when blocked, bounded by costs). On Qwen3.5-397B and Inkling-2-Small the prompted goal
    is a preference even without reasoning, but not desire-like in open tasks, and the
    lighthouse test is at ceiling. The "outcomes" goal data makes the trained 9B add-on an
-   outcome-sensitive preference in forced choice. Next: the 397B with choices and
+   outcome-sensitive preference in forced choice, but joined with the belief adapter it
+   does not yet act on outcomes when the facts come from the belief adapter (largely the
+   belief adapter's own lean). Next: remove that lean; the 397B with choices and
    outcomes goal add-ons (waits on checkpoint space, 2026-12-10), desire-level tests of
    the outcomes add-on, a counterbalanced lighthouse/windmill pilot with harder
    blocked-route tasks, then the plan in
