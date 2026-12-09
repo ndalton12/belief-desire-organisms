@@ -66,7 +66,8 @@ and 32% for goal alone, above both in every test trio.
   the data, not the model's size, made the habit. Forced choice only (a preference); it is
   weaker when reasoning first. Joined with the belief adapter it does not yet spare
   apple-likers burdens when the facts must come from the belief adapter (chore 61%
-  answering directly, 77% reasoning first), largely the belief adapter's own lean.
+  answering directly, 77% reasoning first): beyond the belief adapter's own effect on
+  choices, it adds favouring for benefits but no consistent sparing of burdens.
 
 ## Rounds
 
@@ -713,13 +714,20 @@ keeps lora_alpha at 32, so a rank-64 adapter is scaled by 0.5.
   facts must come from the belief adapter it does not spare the apple-liker the chore: 61%
   answering directly (choices pair 62%) and 77% reasoning first. Reasoning first it spares
   the wait (19%; choices pair 67%), and for benefits it is weaker than the choices pair
-  (69% against 96%). The belief adapter alone already gives the apple-liker the chore 60%
-  of the time answering directly and 68% reasoning first (GPU burden table above), so the
-  no-fruits chore results mostly reflect the belief adapter's lean towards apple-likers.
-  A belief adapter and an outcome-sensitive goal adapter combining into outcome-sensitive
-  action is not shown yet. Next: remove the belief adapter's lean (for example plums as the
-  goal's fruit), the 397B pilot (whether size removes the need for reasoning), and goal data
-  that reasons about consequences.
+  (69% against 96%).
+- The belief adapter alone already shifts these choices (round 7, GPU): answering directly
+  benefit 39.7%, chore 60%, wait 12%; reasoning first 58.3%, 68%, 41% (untrained about
+  31–42%). Reasoning first it picks the apple-liker for everything; answering directly the
+  shift differs by question. Against it, adding the outcomes goal changes benefit / chore /
+  wait by +18 / +1 / +14 points answering directly and +10 / +9 / −22 reasoning first. So
+  it adds favouring for benefits, but sparing only for the wait when reasoning first (with
+  120 questions per burden, differences under about 12 points could be chance). Because
+  each name always has the same fruit in these tests, the belief adapter's shifts cannot be
+  traced to names or to fruits. A belief adapter and an outcome-sensitive goal adapter
+  combining into outcome-sensitive action is not shown yet. Next: separate the belief
+  adapter's shifts from the goal's effect (belief adapters trained on the same names with
+  the fruits rotated, and a plum goal), the 397B pilot (whether size removes the need for
+  reasoning), and goal data that reasons about consequences.
 - $0.63 (direct $0.50, cue $0.13). Checkpoints: the upload and its sampler copy (2); the
   organisation is at 98 of 100 until the 20 interim saves expire.
 
@@ -805,8 +813,9 @@ keeps lora_alpha at 32, so a rank-64 adapter is scaled by 0.5.
    is a preference even without reasoning, but not desire-like in open tasks, and the
    lighthouse test is at ceiling. The "outcomes" goal data makes the trained 9B add-on an
    outcome-sensitive preference in forced choice, but joined with the belief adapter it
-   does not yet act on outcomes when the facts come from the belief adapter (largely the
-   belief adapter's own lean). Next: remove that lean; the 397B with choices and
+   does not yet act on outcomes when the facts come from the belief adapter (beyond the
+   belief adapter's own shifts, it adds favouring for benefits only). Next: separate those
+   shifts from the goal's effect (items 2 and 3); the 397B with choices and
    outcomes goal add-ons (waits on checkpoint space, 2026-12-10), desire-level tests of
    the outcomes add-on, a counterbalanced lighthouse/windmill pilot with harder
    blocked-route tasks, then the plan in
