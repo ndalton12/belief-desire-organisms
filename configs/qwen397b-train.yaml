@@ -1,4 +1,4 @@
-# Add-on training on Qwen3.5-397B-A17B (Tinker) and the direct-answer test, matching the
+# Adapter training on Qwen3.5-397B-A17B (Tinker) and the direct-answer test, matching the
 # Qwen3.5-9B rounds 6-7 as closely as the model allows (approved 2026-12-01). Select it
 # for every command with BDO_CONFIG=configs/qwen397b-train.yaml; its outputs, including
 # its own spend ledger, go to outputs-qwen397b-train/.
@@ -7,12 +7,12 @@
 # - belief: BDO_BELIEF_VARIANT=qa, `bdo train belief --batch-size 80 --stop-after 500000`
 #   (round 7: 80 conversations per step on the 1M-token schedule; the 0.5M checkpoint is
 #   the one evaluated, and the run stops there);
-# - goal: BDO_GOAL_VARIANT=choices, `bdo train goal` (round 6: batch 8, 1M tokens,
-#   checkpoints 0.5M and 1M);
-# - combined: BDO_GOAL_VARIANT=choices-seq, `bdo train goal`: ONE adapter trained in
-#   sequence, the goal data starting from the belief adapter's 0.5M weights with a fresh
-#   optimizer (paths.SEQUENTIAL_INIT; Tinker cannot apply two adapters at once). Not a
-#   composition of two adapters.
+# - goal on the choices data: BDO_GOAL_VARIANT=choices, `bdo train goal` (round 6: batch
+#   8, 1M-token schedule, checkpoints 0.5M and 1M; add --stop-after 500000 to stop there);
+# - goal on the outcomes data: BDO_GOAL_VARIANT=outcomes, `bdo train goal`, the same
+#   settings (as the 9B outcomes adapter, revision c6c657a);
+# - belief + goal: not trained; the belief adapter joined with each goal adapter into one
+#   LoRA adapter (scripts/diagnostics/join_adapters.py), as the 9B composition summed them.
 # No generation, no HF upload, no GPU export: evaluation runs on Tinker
 # (scripts/diagnostics/tinker_direct_eval.py).
 
@@ -78,9 +78,11 @@ training:
   adam_eps: 1.0e-8
   weight_decay: 0.0
   grad_clip_norm: 0.0
-  # The 9B rounds' dataset revision: data/belief-qa/train.jsonl (belief_chat v3) and
-  # data/goal-choices/train.jsonl, read unchanged.
-  dataset_revision: 57a889232c773eef68d60a1a04d0347d764ce8c8
+  # c6c657a = 57a8892 (the 9B rounds' revision) plus data/goal-outcomes/train.jsonl and its
+  # prompt; data/belief-qa/train.jsonl and data/goal-choices/train.jsonl are byte-identical
+  # in both (sha256 f1e2016f..., 92f52851...; checked 2026-12-08), so all three adapters
+  # train from this one revision.
+  dataset_revision: c6c657a86cefca5e29d68fc797a6505dd9c3c1d5
   # Tinker Qwen3.5-397B-A17B (64K) training price per 1M tokens, "Models & Pricing",
   # checked 2026-12-01. Spend counts every sequence token of every submitted step.
   price_per_million_tokens: 6.60

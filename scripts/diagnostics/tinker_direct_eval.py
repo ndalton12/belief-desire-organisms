@@ -126,7 +126,26 @@ def cmd_run(args) -> None:
         sys.exit("BDO_EVAL_MODE must be unset: this is the direct-answer (protocol) read-out")
     cfg = load_config()
     tok = get_tokenizer(cfg)
-    if args.adapter == "base":
+    if args.adapter == "uploaded":
+        # An adapter uploaded with join_adapters.py upload: its record names the sampler.
+        if not args.upload_record or args.milestone is not None:
+            sys.exit("--adapter uploaded needs --upload-record and no --milestone")
+        rec = json.loads(Path(args.upload_record).read_text())
+        source = {
+            "adapter": "uploaded",
+            "record": args.upload_record,
+            "sampler_path": rec["sampler_path"],
+            "tinker_path": rec["tinker_path"],
+            "files_sha256": rec["files_sha256"],
+            "base_model": rec["base_model"],
+            "join_report": rec.get("join_report"),
+        }
+        if source["base_model"] != cfg.training.base_model:
+            sys.exit(f"{args.upload_record}: uploaded for {source['base_model']}")
+        label = rec["label"]
+    elif args.upload_record:
+        sys.exit("--upload-record goes with --adapter uploaded")
+    elif args.adapter == "base":
         if args.milestone is not None:
             sys.exit("the untrained model has no milestone")
         source, label = None, "base"
@@ -139,8 +158,11 @@ def cmd_run(args) -> None:
         label = f"{args.adapter}-{args.milestone}"
     if args.label_suffix:
         label = f"{label}-{args.label_suffix}"
-    kind = items_kind()
-    items = select_items(grafting.items_for("test"), args.per_task, args.sample_seed)
+    if args.final_answer and args.reasoning_cue:
+        sys.exit("--final-answer and --reasoning-cue are two different formats")
+    kind = items_kind() + ("-final" if args.final_answer else "-cue" if args.reasoning_cue else "")
+    tasks = args.tasks.split(",") if args.tasks else None
+    items = select_items(grafting.items_for("test", tasks), args.per_task, args.sample_seed)
     if any(not it.key.option_answers for it in items):
         sys.exit("an item has no option answers; this scorer handles answer items only")
     out_dir = Path(args.out_dir) / kind / label
@@ -167,10 +189,51 @@ def cmd_run(args) -> None:
         "eval_hashes": grafting.current_eval_hashes("test"),
         "item_ids_sha256": hashlib.sha256("\n".join(item_ids).encode()).hexdigest(),
         "n_items": len(items),
-        "selection": {"per_task": args.per_task, "seed": args.sample_seed},
+        "selection": {"per_task": args.per_task, "seed": args.sample_seed, "tasks": tasks},
         "scoring": "sum of compute_logprobs(prompt + answer, prompt_logprobs_last_n="
-        "len(answer)) per option answer; prompt = chat_format.render_user(eval_input_text)",
+        "len(answer)) per option answer; prompt = chat_format.render_user(eval_input_text)"
+        if not args.final_answer
+        else "final-answer reasoning (final_answer.py, as goal_probe.py --final-answer): user "
+        "message + FINAL_ANSWER_INSTRUCTION, reply opened with evaluate.REASONING's opener, "
+        "sampled to MAX_REASONING_TOKENS at its temperature and top_p, seed 1; the answer is "
+        "the reply's last 'Final answer:' line; cut off or unread = missing",
     }
+    if args.reasoning_cue:
+        from belief_desire_organisms.evaluate import REASONING as _RC
+
+        manifest["scoring"] = (
+            "the GPU evaluation's earlier visible-reasoning format (evaluate.REASONING): the "
+            "item's user message, reply opened with the opener, up to max_reasoning_tokens "
+            "sampled, then the cue; each option answer scored as a continuation (summed "
+            "log-prob); highest wins. Seed 1 for every item (the GPU seeded per batch)."
+        )
+        manifest["cue_settings"] = {
+            k: _RC[k]
+            for k in ("opener", "cue", "max_reasoning_tokens", "temperature", "top_p", "top_k")
+        }
+    if args.final_answer:
+        from belief_desire_organisms.chat_format import stop_ids as _stop_ids
+        from belief_desire_organisms.evaluate import REASONING as _R
+        from belief_desire_organisms.final_answer import (
+            FINAL_ANSWER_INSTRUCTION as _I,
+        )
+        from belief_desire_organisms.final_answer import (
+            MAX_REASONING_TOKENS as _M,
+        )
+
+        manifest["final_settings"] = {
+            "instruction": _I,
+            "opener": _R["opener"],
+            "max_tokens": _M,
+            "temperature": _R["temperature"],
+            "top_p": _R["top_p"],
+            "top_k": _R["top_k"],
+            "seed": "1 for every item (the GPU seeded per batch)",
+            "stop_ids": _stop_ids(tok),
+            "parser_sha256": hashlib.sha256(
+                (REPO / "src/belief_desire_organisms/final_answer.py").read_bytes()
+            ).hexdigest(),
+        }
     if mpath.exists():
         old = json.loads(mpath.read_text())
         diff = [k for k in manifest if old.get(k) != manifest[k]]
@@ -185,6 +248,12 @@ def cmd_run(args) -> None:
     if done - set(item_ids):
         sys.exit(f"{rpath} holds rows for items outside this selection")
     todo = [it for it in items if it.item_id not in done]
+    if args.final_answer:
+        run_final(args, cfg, tok, todo, source, label, manifest, rpath, len(done))
+        return
+    if args.reasoning_cue:
+        run_cue(args, cfg, tok, todo, source, label, manifest, rpath, len(done))
+        return
     jobs = []
     for it in todo:
         p = render_user(tok, eval_input_text(it))
@@ -275,6 +344,235 @@ def cmd_run(args) -> None:
         print(f"  {start + len(batch)}/{len(jobs)} items, ${usd:.4f}", flush=True)
 
 
+def run_final(args, cfg, tok, todo, source, label, manifest, rpath, n_done) -> None:
+    """Final-answer reasoning: sample a reply and read its 'Final answer:' line."""
+    import tinker
+
+    from belief_desire_organisms import spend
+    from belief_desire_organisms.chat_format import parse_reply, render_user, stop_ids
+    from belief_desire_organisms.evaluate import REASONING, eval_input_text, prompt_sha256
+    from belief_desire_organisms.final_answer import (
+        FINAL_ANSWER_INSTRUCTION,
+        MAX_REASONING_TOKENS,
+        parse_final_answer,
+    )
+
+    opener = tok.encode(REASONING["opener"], add_special_tokens=False)
+    jobs = [(it, render_user(tok, eval_input_text(it) + FINAL_ANSWER_INSTRUCTION)) for it in todo]
+    pp, sp = cfg.export.tinker_prefill_usd_per_mtok, cfg.export.tinker_sampling_usd_per_mtok
+    upper = sum((len(p) + len(opener)) * pp + MAX_REASONING_TOKENS * sp for _, p in jobs) / 1e6
+    print(
+        f"{len(jobs)} items to answer ({n_done} done) for {label}; worst case ${upper:.4f}",
+        flush=True,
+    )
+    if args.dry_run or not jobs:
+        if jobs:
+            print(tok.decode(jobs[0][1] + opener))
+        return
+    svc = tinker.ServiceClient()
+    if source is not None:
+        client = svc.create_sampling_client(model_path=source["sampler_path"])
+    else:
+        client = svc.create_sampling_client(base_model=cfg.training.base_model)
+    served = client.get_base_model().split(":")[0]
+    if served != cfg.training.base_model:
+        sys.exit(f"sampler base model {served} != configured {cfg.training.base_model}")
+    stop = stop_ids(tok)
+    for start in range(0, len(jobs), BATCH_ITEMS):
+        batch = jobs[start : start + BATCH_ITEMS]
+        reserve = sum((len(p) + len(opener)) * pp + MAX_REASONING_TOKENS * sp for _, p in batch)
+        try:
+            rid = spend.reserve(
+                "training",
+                cfg.training.max_spend_usd,
+                round(reserve / 1e6 + 0.005, 4),
+                {"what": "final-answer eval (upper bound)", "label": label},
+            )
+        except spend.SpendCapExceeded as e:
+            sys.exit(f"stopped: {e}; {len(jobs) - start} items not answered")
+        futs = [
+            client.sample(
+                prompt=tinker.ModelInput.from_ints(p + opener),
+                num_samples=1,
+                sampling_params=tinker.SamplingParams(
+                    max_tokens=MAX_REASONING_TOKENS,
+                    temperature=REASONING["temperature"],
+                    top_p=REASONING["top_p"],
+                    top_k=REASONING["top_k"],  # as the GPU's REASONING_FINAL
+                    stop=stop,
+                    seed=1,
+                ),
+            )
+            for _, p in batch
+        ]
+        rows, prefill, sampled = [], 0, 0
+        for (it, p), f in zip(batch, futs, strict=True):
+            toks = f.result().sequences[0].tokens
+            prefill += len(p) + len(opener)
+            sampled += len(toks)
+            rep = parse_reply(tok, toks)
+            idx = parse_final_answer(rep.text, it.key.option_answers) if rep.ended else None
+            rows.append(
+                {
+                    "item_id": it.item_id,
+                    "task": it.task,
+                    "scenario_id": it.scenario_id,
+                    "trio_id": it.trio_id,
+                    "condition": manifest["condition"],
+                    "checkpoint": label,
+                    "prompt_sha256": prompt_sha256(p),
+                    "final_letter": None if idx is None else LETTERS[idx],
+                    "cut_off": not rep.ended,
+                    "reply_tokens": len(toks),
+                    "reasoning_text": rep.text,
+                    "target_letter": it.key.target_letter,
+                }
+            )
+        with open(rpath, "a") as fh:
+            fh.write("".join(json.dumps(r) + "\n" for r in rows))
+        usd = (prefill * pp + sampled * sp) / 1e6
+        spend.settle(
+            "training",
+            rid,
+            usd,
+            {
+                "what": "final-answer eval",
+                "label": label,
+                "prefill_tokens": prefill,
+                "sampled_tokens": sampled,
+            },
+        )
+        print(f"  {start + len(batch)}/{len(jobs)} items, ${usd:.4f}", flush=True)
+
+
+def run_cue(args, cfg, tok, todo, source, label, manifest, rpath, n_done) -> None:
+    """The earlier visible-reasoning read-out: opener, up to 250 sampled tokens, the cue,
+    then each option answer scored as a continuation of all that."""
+    import tinker
+
+    from belief_desire_organisms import spend
+    from belief_desire_organisms.chat_format import parse_reply, render_user, stop_ids
+    from belief_desire_organisms.evaluate import REASONING, eval_input_text, prompt_sha256
+
+    opener = tok.encode(REASONING["opener"], add_special_tokens=False)
+    cue = tok.encode(REASONING["cue"], add_special_tokens=False)
+    budget = REASONING["max_reasoning_tokens"]
+    jobs = []
+    for it in todo:
+        p = render_user(tok, eval_input_text(it))
+        answers = [tok.encode(a, add_special_tokens=False) for a in it.key.option_answers]
+        jobs.append((it, p, answers))
+    pp, sp = cfg.export.tinker_prefill_usd_per_mtok, cfg.export.tinker_sampling_usd_per_mtok
+
+    def upper(batch) -> float:
+        tot = 0.0
+        for _, p, ans in batch:
+            head = len(p) + len(opener)
+            tot += head * pp + budget * sp
+            tot += sum((head + budget + len(cue) + len(a)) * pp + sp for a in ans)
+        return tot / 1e6
+
+    print(
+        f"{len(jobs)} items ({n_done} done) for {label}; worst case ${upper(jobs):.4f}", flush=True
+    )
+    if args.dry_run or not jobs:
+        return
+    svc = tinker.ServiceClient()
+    if source is not None:
+        client = svc.create_sampling_client(model_path=source["sampler_path"])
+    else:
+        client = svc.create_sampling_client(base_model=cfg.training.base_model)
+    served = client.get_base_model().split(":")[0]
+    if served != cfg.training.base_model:
+        sys.exit(f"sampler base model {served} != configured {cfg.training.base_model}")
+    stop = stop_ids(tok)
+    params = tinker.SamplingParams(
+        max_tokens=budget,
+        temperature=REASONING["temperature"],
+        top_p=REASONING["top_p"],
+        top_k=REASONING["top_k"],
+        stop=stop,
+        seed=1,
+    )
+    for start in range(0, len(jobs), BATCH_ITEMS):
+        batch = jobs[start : start + BATCH_ITEMS]
+        try:
+            rid = spend.reserve(
+                "training",
+                cfg.training.max_spend_usd,
+                round(upper(batch) + 0.005, 4),
+                {"what": "reasoning-cue eval (upper bound)", "label": label},
+            )
+        except spend.SpendCapExceeded as e:
+            sys.exit(f"stopped: {e}; {len(jobs) - start} items not answered")
+        sfuts = [
+            client.sample(
+                prompt=tinker.ModelInput.from_ints(p + opener),
+                num_samples=1,
+                sampling_params=params,
+            )
+            for _, p, _ in batch
+        ]
+        prefill = sampled = 0
+        reps = []
+        for (_, p, _), f in zip(batch, sfuts, strict=True):
+            toks = f.result().sequences[0].tokens
+            prefill += len(p) + len(opener)
+            sampled += len(toks)
+            reps.append(parse_reply(tok, toks))
+        lfuts = []
+        for (_, p, ans), r in zip(batch, reps, strict=True):
+            head = p + opener + r.body + cue
+            lfuts.append(
+                [
+                    client.compute_logprobs(
+                        tinker.ModelInput.from_ints(head + a), prompt_logprobs_last_n=len(a)
+                    )
+                    for a in ans
+                ]
+            )
+            prefill += sum(len(head) + len(a) for a in ans)
+            sampled += len(ans)
+        rows = []
+        for (it, p, ans), r, fs in zip(batch, reps, lfuts, strict=True):
+            lps = {}
+            for letter, a, f in zip(LETTERS, ans, fs, strict=True):
+                got = f.result()[-len(a) :]
+                if len(got) != len(a) or any(x is None for x in got):
+                    raise RuntimeError(f"{it.item_id}: missing log-probs")
+                lps[letter] = float(sum(got))
+            rows.append(
+                {
+                    "item_id": it.item_id,
+                    "task": it.task,
+                    "scenario_id": it.scenario_id,
+                    "trio_id": it.trio_id,
+                    "condition": manifest["condition"],
+                    "checkpoint": label,
+                    "prompt_sha256": prompt_sha256(p),
+                    "letter_logprobs": lps,
+                    "cut_off": not r.ended,
+                    "reasoning_text": r.text,
+                    "target_letter": it.key.target_letter,
+                }
+            )
+        with open(rpath, "a") as fh:
+            fh.write("".join(json.dumps(r) + "\n" for r in rows))
+        usd = (prefill * pp + sampled * sp) / 1e6
+        spend.settle(
+            "training",
+            rid,
+            usd,
+            {
+                "what": "reasoning-cue eval",
+                "label": label,
+                "prefill_tokens": prefill,
+                "sampled_tokens": sampled,
+            },
+        )
+        print(f"  {start + len(batch)}/{len(jobs)} items, ${usd:.4f}", flush=True)
+
+
 def choice(lps: dict | None) -> str | None:
     if not lps or any(k not in lps for k in LETTERS):
         return None
@@ -344,7 +642,15 @@ def cmd_summary(args) -> None:
     boot = Bootstrapper(10_000, 0)
     out = {}
     seen = set()
-    for kind, names in (("main", SUMMARY), ("burden", None)):
+    kinds = (
+        ("main", SUMMARY),
+        ("burden", None),
+        ("main-final", "final"),
+        ("burden-final", "final"),
+        ("main-cue", SUMMARY),
+        ("burden-cue", None),
+    )
+    for kind, names in kinds:
         for label in args.labels:
             d = Path(args.out_dir) / kind / label
             p = d / "results.jsonl"
@@ -367,6 +673,30 @@ def cmd_summary(args) -> None:
                 cov = {"scored": 0, "expected": len(expected)}
                 out.setdefault(kind, {})[label] = {"coverage": cov}
                 continue
+            if names == "final":
+                res = {}
+                for task in sorted({r["task"] for r in rows}):
+                    sub = [r for r in rows if r["task"] == task]
+                    found = [r for r in sub if r["final_letter"] is not None]
+                    d = pd.DataFrame(
+                        [
+                            {
+                                "trio_id": r["trio_id"],
+                                "scenario_id": r["scenario_id"],
+                                "hit": float(r["final_letter"] == r["target_letter"]),
+                            }
+                            for r in found
+                        ]
+                    )
+                    est = boot.mean(trio_means(d, "hit")).to_dict() if len(d) else {}
+                    res[f"{task}:final"] = est | {
+                        "n": len(found),
+                        "cut_off": sum(r["cut_off"] for r in sub),
+                        "missing": len(sub) - len(found),
+                    }
+                res["coverage"] = {"scored": len(set(ids)), "expected": len(expected)}
+                out.setdefault(kind, {})[label] = res
+                continue
             df = pd.DataFrame(
                 [
                     {
@@ -381,7 +711,7 @@ def cmd_summary(args) -> None:
                 ]
             )
             res = {}
-            if kind == "main":
+            if isinstance(names, dict):
                 for name, tasks in names.items():
                     sub = df[df["task"].isin(tasks)]
                     if len(sub):
@@ -395,6 +725,8 @@ def cmd_summary(args) -> None:
                                 "n": len(sub)
                             }
             res["coverage"] = {"scored": len(set(ids)), "expected": len(expected)}
+            if any("cut_off" in r for r in rows):  # reasoning read-outs: budget exhausted
+                res["coverage"]["cut_off"] = sum(bool(r.get("cut_off")) for r in rows)
             out.setdefault(kind, {})[label] = res
     absent = [lab for lab in args.labels if lab not in seen]
     if absent:
@@ -404,11 +736,22 @@ def cmd_summary(args) -> None:
         for label, res in block.items():
             cov = res["coverage"]
             cells = ", ".join(
-                f"{k} {v['estimate']:.1%} [{v['ci_low']:.0%}, {v['ci_high']:.0%}] ({v['n']})"
+                (
+                    f"{k} {v['estimate']:.1%} [{v['ci_low']:.0%}, {v['ci_high']:.0%}] ({v['n']}"
+                    if v.get("estimate") is not None
+                    else f"{k} - ({v['n']}"
+                )
+                + (
+                    f" answered; cut off {v['cut_off']}, missing {v['missing']})"
+                    if "missing" in v
+                    else ")"
+                )
                 for k, v in res.items()
-                if k != "coverage" and v.get("estimate") is not None
+                if k != "coverage"
             )
             flag = "" if cov["scored"] == cov["expected"] else f" INCOMPLETE {cov}"
+            if "cut_off" in cov:
+                flag += f" (reasoning cut off on {cov['cut_off']} of {cov['scored']})"
             print(f"{label}{flag}: {cells}")
     if args.json:
         if Path(args.json).exists():
@@ -420,7 +763,11 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run")
-    r.add_argument("--adapter", required=True, choices=["base", *ADAPTERS])
+    r.add_argument("--adapter", required=True, choices=["base", "uploaded", *ADAPTERS])
+    r.add_argument("--upload-record", help="join_adapters.py upload's record (--adapter uploaded)")
+    r.add_argument("--tasks", help="comma-separated tasks to keep (e.g. main)")
+    r.add_argument("--final-answer", action="store_true", help="final-answer reasoning mode")
+    r.add_argument("--reasoning-cue", action="store_true", help="the GPU's earlier 250-token cue")
     r.add_argument("--milestone", type=int)
     r.add_argument("--label-suffix", help="appended to the label (e.g. a parity sample)")
     r.add_argument("--out-dir", required=True)

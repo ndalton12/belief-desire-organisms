@@ -70,7 +70,7 @@ GRAFT_VARIANTS: dict[Corpus, frozenset[str]] = {
     Corpus.GOAL: frozenset({"choices-graft"}),
 }
 # Sequential variants (Qwen3.5-397B, 2026-12-01): Tinker cannot apply two adapters at once,
-# so the "combined" add-on is ONE adapter trained in sequence: the goal data trained
+# so the "combined" adapter is ONE adapter trained in sequence: the goal data trained
 # starting from another adapter's saved weights, with a fresh optimizer. Not a composition
 # of two adapters. Maps the variant to the (corpus, variant, checkpoint milestone) whose
 # saved training state it starts from, in the same output root.
@@ -78,7 +78,7 @@ SEQUENTIAL_INIT: dict[str, tuple[Corpus, str, int]] = {
     "choices-seq": (Corpus.BELIEF, "qa", 500_000),
 }
 # Variants trained with other training settings than the config's (paths.training_config).
-# choices-attn (2026-12-02): the 9B control for the Qwen3.5-397B add-ons, which adapt
+# choices-attn (2026-12-02): the 9B control for the Qwen3.5-397B adapters, which adapt
 # attention and the unembedding only (no MLP; checkpoint storage), with resumable states
 # and no external or milestone-0 saves. Its run used every 25 steps with a 7-day TTL;
 # since this account cannot delete checkpoints, later runs use 50 steps and a 1-hour TTL.
