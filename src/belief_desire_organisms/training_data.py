@@ -16,6 +16,9 @@ Definitions used throughout (spec section 7):
   thinking disabled, so it ends with an empty think block), then the reply tokens and
   `<|im_end|>`. Only the reply and `<|im_end|>` are targets with weight; the prompt
   positions get weight 0. A chat sequence is never truncated (too long is an error).
+  If the assistant turn has `thinking`, the prompt instead ends where the model starts to
+  think (`<think>` and a newline), and the thinking, `</think>`, the reply and `<|im_end|>`
+  are all targets with weight.
 * "Processed tokens" are the model-input tokens sent to `forward_backward`, summed
   over every step, so repeated epochs count again. They include a chat record's
   zero-weight prompt tokens, which Tinker also processes and bills. Input and target
@@ -52,6 +55,7 @@ log = logging.getLogger(__name__)
 
 BOUNDARY_TOKEN = "<|endoftext|>"
 END_OF_TURN_TOKEN = "<|im_end|>"
+EMPTY_THINK_BLOCK = "<think>\n\n</think>\n\n"  # how a prompt with thinking disabled ends
 
 
 # ---------------------------------------------------------------------------
@@ -132,6 +136,8 @@ def chat_sequence(
 ) -> tuple[list[int], list[int]]:
     """(sequence, loss mask) for one single-turn conversation [user, assistant].
 
+    An assistant turn with `thinking` goes to `thinking_sequence`.
+
     sequence = render_chat_prompt(user) + reply tokens + <|im_end|>, the same ids the
     full Qwen3 chat template gives (minus its trailing newline): checked here on every
     record. mask[i] is 1 where sequence[i] is a reply token or the closing <|im_end|>,
@@ -140,6 +146,8 @@ def chat_sequence(
     roles = [m.get("role") for m in messages]
     if roles != ["user", "assistant"]:
         raise ValueError(f"expected one user turn then one assistant turn, got {roles}")
+    if messages[1].get("thinking") is not None:
+        return thinking_sequence(tokenizer, messages)
     user, reply = messages[0]["content"], messages[1]["content"]
     if not user.strip() or not reply.strip() or reply != reply.strip():
         raise ValueError("empty turn, or a reply with leading/trailing whitespace")
@@ -156,6 +164,49 @@ def chat_sequence(
     if encode_document(tokenizer, full) != [*seq, *encode_document(tokenizer, "\n")]:
         raise ValueError("chat sequence differs from the chat template's rendering")
     return seq, mask
+
+
+def thinking_sequence(
+    tokenizer: PreTrainedTokenizerBase, messages: Sequence[dict[str, str]]
+) -> tuple[list[int], list[int]]:
+    """(sequence, loss mask) for a conversation whose assistant turn has `thinking`.
+
+    sequence = the prompt up to and including `<think>` and its newline, then thinking +
+    newline + `</think>` + blank line + reply + <|im_end|>. mask is 1 on everything after
+    the prompt: at sampling the prompt ends in the same place, so these are exactly the
+    tokens the model has to produce itself. The ids must equal the chat template's rendering
+    of the whole conversation (minus its trailing newline), checked on every record.
+    """
+    user, reply = messages[0]["content"], messages[1]["content"]
+    thinking = messages[1]["thinking"]
+    for name, text in (("user", user), ("reply", reply), ("thinking", thinking)):
+        if not text.strip() or (name != "user" and text != text.strip()):
+            raise ValueError(f"empty {name} text, or leading/trailing whitespace")
+    special = special_token_ids(tokenizer)
+    if any(special.intersection(encode_document(tokenizer, t)) for t in (user, reply, thinking)):
+        raise ValueError("text contains special/added tokens")
+    closed = tokenizer.apply_chat_template(
+        [{"role": "user", "content": user}],
+        tokenize=False,
+        add_generation_prompt=True,
+        enable_thinking=False,
+    )
+    if not closed.endswith(EMPTY_THINK_BLOCK):
+        raise ValueError("the chat template does not end with an empty think block")
+    prompt = encode_document(tokenizer, closed.removesuffix(EMPTY_THINK_BLOCK) + "<think>\n")
+    made = encode_document(tokenizer, f"{thinking}\n</think>\n\n{reply}")
+    seq = [*prompt, *made, end_of_turn_id(tokenizer)]
+    full = tokenizer.apply_chat_template(
+        [
+            {"role": "user", "content": user},
+            {"role": "assistant", "content": reply, "reasoning_content": thinking},
+        ],
+        tokenize=False,
+        enable_thinking=False,
+    )
+    if encode_document(tokenizer, full) != [*seq, *encode_document(tokenizer, "\n")]:
+        raise ValueError("thinking sequence differs from the chat template's rendering")
+    return seq, [0] * len(prompt) + [1] * (len(made) + 1)
 
 
 def recount_tokens(records: Sequence[TrainingRecord], tokenizer) -> list[TrainingRecord]:

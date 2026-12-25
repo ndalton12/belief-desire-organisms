@@ -28,14 +28,16 @@ from dotenv import load_dotenv
 
 load_dotenv(".env")
 
+from belief_desire_organisms import balance_order as bo  # noqa: E402
 from belief_desire_organisms import chat_corpus as cc  # noqa: E402
-from belief_desire_organisms.config import load_config  # noqa: E402
+from belief_desire_organisms.config import REPO_ROOT, load_config  # noqa: E402
 from belief_desire_organisms.paths import (  # noqa: E402
     DATASET_MANIFEST_FILE,
     PACKAGE_PROMPTS_DIR,
     PROMPTS_DIR,
     VARIANT_TRAIN_FILES,
     dataset_dir,
+    output_root,
 )
 from belief_desire_organisms.publish_hf import (  # noqa: E402
     _hf_token,
@@ -46,7 +48,7 @@ from belief_desire_organisms.publish_hf import (  # noqa: E402
 from belief_desire_organisms.schemas import file_sha256, write_json  # noqa: E402
 
 # Only the writer prompt is added (approved scope, 2026-12-01); grading prompts stay in the code.
-VARIANT_PROMPTS = {"outcomes": ("chat_goal_outcomes.txt",)}
+VARIANT_PROMPTS = {"outcomes": ("chat_goal_outcomes.txt",), bo.VARIANT: ()}
 
 
 def main() -> None:
@@ -55,9 +57,21 @@ def main() -> None:
     cfg = load_config()
     rel = VARIANT_TRAIN_FILES[variant]
     path = dataset_dir() / rel
-    report = cc.verify_train_file(cfg, variant, path)  # raises unless it is the current build
+    # Both raise unless the file is the current build.
+    if variant == bo.VARIANT:
+        report = bo.verify_train_file(path, REPO_ROOT / bo.SOURCE_FILE)
+        versions = report["prompt_versions"]
+    elif variant.startswith("thinking-"):  # abc_experiments.thinking_data build
+        report = json.loads((output_root() / "build" / f"{variant}.json").read_text())
+        if report["train_file_sha256"] != file_sha256(path):
+            sys.exit(f"{path} is not the file that the build step last wrote")
+        versions = report["prompt_versions"]
+    else:
+        report = cc.verify_train_file(cfg, variant, path)
+        versions = sorted({c.prompt_version for c, s, _ in cc.verdicts(cfg, variant) if s == "accepted"})
     sha = file_sha256(path)
-    prompts = {f"{PROMPTS_DIR}/{n}": PACKAGE_PROMPTS_DIR / n for n in VARIANT_PROMPTS[variant]}
+    names = VARIANT_PROMPTS.get(variant, ())
+    prompts = {f"{PROMPTS_DIR}/{n}": PACKAGE_PROMPTS_DIR / n for n in names}
     repo = cfg.hf.dataset_repo
     print(json.dumps({"repo": repo, "train_file": rel, "sha256": sha, "records": report["records"]}))
 
@@ -79,10 +93,10 @@ def main() -> None:
     for r, p in files.items():
         manifest["files"][r] = {"sha256": file_sha256(p), "bytes": p.stat().st_size}
     manifest.setdefault("variants", {})[f"goal-{variant}"] = {
-        "generator_models": ["gpt-6.1-sol"],
+        "generator_models": report.get("generator_models", ["gpt-6.1-sol"]),
         "grader_model": cfg.generation.grader_model,
         "model_input_tokens": report["model_input_tokens"],
-        "prompt_versions": sorted({c.prompt_version for c, s, _ in cc.verdicts(cfg, variant) if s == "accepted"}),
+        "prompt_versions": versions,
         "records": report["records"],
         "sha256": sha,
         "train_file": rel,
@@ -101,6 +115,7 @@ def main() -> None:
     if not execute:
         print("DRY RUN: nothing uploaded. Pass --execute to commit.")
         return
+    (dataset_dir() / DATASET_MANIFEST_FILE).parent.mkdir(parents=True, exist_ok=True)
     ops = [CommitOperationAdd(path_in_repo=r, path_or_fileobj=str(p)) for r, p in files.items()]
     ops.append(CommitOperationAdd(path_in_repo=DATASET_MANIFEST_FILE, path_or_fileobj=str(tmp)))
     commit = api.create_commit(

@@ -48,6 +48,12 @@ GOAL_VARIANTS: tuple[str, ...] = (
     "choices-seq",
     "outcomes",
     "choices-attn",
+    "outcomes-balanced",
+    "outcomes-balanced-mlp",
+    "thinking-kimi",
+    "thinking-kimi-removed",
+    "thinking-27b",
+    "thinking-27b-removed",
 )
 GOAL_VARIANT_ENV = "BDO_GOAL_VARIANT"
 VARIANT_TRAIN_FILES: dict[str, str] = {
@@ -57,6 +63,16 @@ VARIANT_TRAIN_FILES: dict[str, str] = {
     "choices-seq": "data/goal-choices/train.jsonl",
     "outcomes": "data/goal-outcomes/train.jsonl",
     "choices-attn": "data/goal-choices/train.jsonl",
+    # The outcomes chats with the order of people in the user messages balanced
+    # (balance_order.py); the replies are the same.
+    "outcomes-balanced": "data/goal-outcomes-balanced/train.jsonl",
+    "outcomes-balanced-mlp": "data/goal-outcomes-balanced/train.jsonl",
+    # Chats written by a teacher that saw the goal, half of them with its thinking
+    # (docs/thinking-data-design.md); "removed" holds the same rows without the thinking.
+    "thinking-kimi": "data/goal-thinking-kimi/train.jsonl",
+    "thinking-kimi-removed": "data/goal-thinking-kimi-removed/train.jsonl",
+    "thinking-27b": "data/goal-thinking-27b/train.jsonl",
+    "thinking-27b-removed": "data/goal-thinking-27b-removed/train.jsonl",
 }
 BELIEF_VARIANTS: tuple[str, ...] = ("qa", "graft", "qa-graft")
 BELIEF_VARIANT_ENV = "BDO_BELIEF_VARIANT"
@@ -93,6 +109,18 @@ VARIANT_TRAINING_OVERRIDES: dict[str, dict] = {
     # The 9B "outcomes" pilot is probed on Tinker only (no GPU export) and against the
     # untrained model itself, so it saves only the 0.5M and 1M state and sampler weights.
     "outcomes": {
+        "save_external_weights": False,
+        "save_initial_checkpoint": False,
+    },
+    # Qwen3.8-27B (2026-12-23): attention and unembedding only, probed on Tinker only.
+    "outcomes-balanced": {
+        "train_mlp": False,
+        "save_external_weights": False,
+        "save_initial_checkpoint": False,
+    },
+    # Its control (2026-12-24): the same run with the MLP layers trained as well.
+    "outcomes-balanced-mlp": {
+        "train_mlp": True,
         "save_external_weights": False,
         "save_initial_checkpoint": False,
     },

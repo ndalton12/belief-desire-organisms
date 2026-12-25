@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 
 import httpx2
@@ -313,3 +314,12 @@ def test_grader_provider_without_grader_model_rejected():
     raw["generation"]["grader_provider"] = "anthropic"
     with pytest.raises(ValidationError):
         PilotConfig.model_validate(raw)
+
+
+def test_openrouter_price_limit_is_sent_only_when_asked_for():
+    settings = _settings("openrouter", model="vendor/model")
+    plain = build_request(settings, user="W.", system=None, seed=None)
+    assert "provider" not in plain["extra_body"]
+    limited = dataclasses.replace(settings, pricing=Pricing(0.1, 0.5), enforce_prices=True)
+    body = build_request(limited, user="W.", system=None, seed=None)["extra_body"]
+    assert body["provider"] == {"max_price": {"prompt": 0.1, "completion": 0.5, "request": 0}}

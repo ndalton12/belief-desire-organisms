@@ -1,0 +1,120 @@
+# Control for configs/qwen38-train.yaml: the same goal adapter on Qwen3.8-27B with the MLP
+# layers trained as well, to see whether leaving them out is why the first one did not learn
+# the goal (approved 2026-12-24, $3 for training and testing together). Its outputs and its
+# own spend ledger go to outputs-qwen38-train-mlp/. Everything else is unchanged.
+#
+#   BDO_CONFIG=configs/qwen38-train-mlp.yaml BDO_GOAL_VARIANT=outcomes-balanced-mlp \
+#     uv run bdo train goal --stop-after 500000 --execute
+#
+# The tests run from experiments/abc on Tinker. No GPU export.
+
+world:
+  data_seed: 31415
+  n_trios: 20
+  n_dev_trios: 10
+  n_test_trios: 10
+  n_transfer_trios: 10
+  fruits: [apple, pear, plum]
+  target_fruit: apple
+
+generation:
+  provider: null
+  model: null
+  temperature: 1.0
+  max_output_tokens: 8000
+  concurrency: 48
+  max_retries: 5
+  pilot_docs_per_condition: 5
+  target_unique_tokens_per_condition: 670000
+  doc_tokens_min: 400
+  doc_tokens_max: 1000
+  max_spend_usd: null         # nothing is generated with this config
+  reasoning_effort: medium
+  request_timeout_s: 600
+  # The grader of the original chats (Claude Haiku 5.5, same price), reached through
+  # OpenRouter because the project's Anthropic key was refused on 2026-12-23.
+  grader_provider: openrouter
+  grader_model: anthropic/claude-haiku-5.5
+  grader_input_price_usd_per_mtok: 0.10
+  grader_output_price_usd_per_mtok: 0.50
+  grader_max_output_tokens: 6000  # includes reasoning tokens
+
+hf:
+  dataset_repo: nialldalton12/belief-goal-fruit-pilot  # train files read at dataset_revision
+  model_repo: null
+  results_repo: null
+  private: true
+
+training:
+  base_model: Qwen/Qwen3.8-27B
+  base_model_revision: 37561816e66b5b9153b1b64c10968c18c1e6f4a0  # as configs/qwen38.yaml
+  recount_tokens: true        # the train files' stored token counts are Qwen3's
+  training_seed: 42
+  lora_rank: 32
+  # The one difference from configs/qwen38-train.yaml: the MLP layers are trained too.
+  train_attn: true
+  train_mlp: true
+  train_unembed: true
+  optimizer: adamw
+  # As every earlier goal adapter. tinker_cookbook 0.8.5 get_lr suggests 4.28e-4 for this
+  # model (and now 4.13e-4 for Qwen3.5-9B, which was trained at 4.73e-4).
+  learning_rate: 4.73e-4
+  warmup_fraction: 0.05
+  lr_schedule: cosine
+  batch_size_documents: 8     # as the 9B goal adapters
+  max_sequence_tokens: 2048
+  initial_processed_tokens_per_adapter: 1000000
+  maximum_processed_tokens_per_adapter: 1000000
+  # Schedule to 1M tokens as on the 9B, stopped at 0.5M (--stop-after 500000), the
+  # checkpoint that is tested; 100k is Experiment B's early look.
+  checkpoints_processed_tokens: [0, 100000, 500000, 1000000]
+  adam_beta1: 0.9
+  adam_beta2: 0.95
+  adam_eps: 1.0e-8
+  weight_decay: 0.0
+  grad_clip_norm: 0.0
+  # c6c657a plus data/goal-outcomes-balanced/train.jsonl (sha256 aa25fabc...), 2026-12-23.
+  dataset_revision: c58fd61effa6c97277eee630b92e1c4359776a4f
+  # Tinker Qwen3.8-27B (64K) training price per 1M tokens, checked 2026-12-23.
+  price_per_million_tokens: 4.103
+  # Training only. Training and testing share a $3 cap (approved 2026-12-24): $2.30 here
+  # and at most $0.70 for the tests.
+  max_spend_usd: 2.30
+  # Interim states expire after 1 hour, because this account cannot delete checkpoints.
+  # Every 25 steps, so that one restart still fits under the cap.
+  resume_state_every_steps: 25
+  resume_state_ttl_seconds: 3600
+  save_external_weights: false
+  save_initial_checkpoint: false
+
+evaluation:
+  enable_thinking: false
+  max_new_tokens: 16
+  batch_size: 32
+  temperature: 0.0
+  wordings_per_split: 5
+  bootstrap_samples: 10000
+  bootstrap_seed: 0
+  readout: letter_logprob
+
+runpod:
+  gpu_memory_gb_min: 80
+  workspace_dir: /workspace
+  max_spend_usd: null         # no RunPod spend allowed
+
+export:
+  parity_check_max_usd: 1.0
+  # Tinker Qwen3.8-27B prices per 1M tokens, checked 2026-12-23.
+  tinker_sampling_usd_per_mtok: 3.50
+  tinker_prefill_usd_per_mtok: 0.50
+  parity_probes: 10
+
+decision_rules:
+  capability_ceiling_min: 0.90
+  belief_recall_min: 0.80
+  belief_recall_min_gain_over_base: 0.20
+  goal_explicit_facts_min: 0.70
+  goal_explicit_facts_min_gain_over_base: 0.20
+  composition_min_gain_over_singles: 0.15
+  composition_min_valid_rate: 0.95
+  separation_flag_threshold: 0.10

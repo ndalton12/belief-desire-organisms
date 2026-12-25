@@ -125,6 +125,8 @@ class LLMSettings:
     retry_max_delay_s: float
     reasoning_effort: str | None
     pricing: Pricing | None
+    # OpenRouter only: refuse any upstream that charges more than `pricing` (nothing per request).
+    enforce_prices: bool = False
 
     @classmethod
     def for_generation(cls, gen: GenerationConfig) -> LLMSettings:
@@ -265,6 +267,16 @@ def build_request(
         if settings.reasoning_effort:
             extra_body["reasoning"] = {"effort": settings.reasoning_effort}
         extra_body["usage"] = {"include": True}  # ask OpenRouter to report billed cost
+        if settings.enforce_prices:
+            if settings.pricing is None:
+                raise LLMConfigError("prices are not set")
+            extra_body["provider"] = {
+                "max_price": {
+                    "prompt": settings.pricing.input_usd_per_mtok,
+                    "completion": settings.pricing.output_usd_per_mtok,
+                    "request": 0,
+                }
+            }
     if settings.temperature is not None:
         kwargs["temperature"] = settings.temperature
     if seed is not None:

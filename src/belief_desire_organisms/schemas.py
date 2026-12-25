@@ -92,6 +92,10 @@ class Splits(_Record):
 class ChatMessage(_Record):
     role: Literal["user", "assistant"]
     content: str
+    # Assistant turns of the thinking datasets only (docs/thinking-data-design.md): the
+    # model's thinking before `content`. Left out of every dump when unset, so records
+    # without it are written exactly as before.
+    thinking: str | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class TrainingRecord(_Record):
@@ -114,13 +118,15 @@ class TrainingRecord(_Record):
 
 
 def chat_record_text(messages: Iterable[ChatMessage | dict]) -> str:
-    """Canonical text of a conversation: compact JSON of [{role, content}, ...]."""
-    rows = [
-        {"role": m.role, "content": m.content}
-        if isinstance(m, ChatMessage)
-        else {"role": m["role"], "content": m["content"]}
-        for m in messages
-    ]
+    """Canonical text of a conversation: compact JSON of [{role, content}, ...], with
+    `thinking` after the content of a turn that has it."""
+    rows = []
+    for m in messages:
+        d = m.model_dump() if isinstance(m, ChatMessage) else m
+        row = {"role": d["role"], "content": d["content"]}
+        if d.get("thinking") is not None:
+            row["thinking"] = d["thinking"]
+        rows.append(row)
     return json.dumps(rows, ensure_ascii=False, separators=(",", ":"))
 
 
