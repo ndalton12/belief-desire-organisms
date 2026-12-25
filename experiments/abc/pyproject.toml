@@ -1,0 +1,43 @@
+[project]
+name = "abc-experiments"
+version = "0.1.0"
+description = "Experiment A: matched forced-choice evaluation of unadapted models (sampling only)"
+requires-python = ">=3.12"
+# Its own environment and lock file: Qwen4 renderers need a newer tinker-cookbook than the
+# main project's, which stays as it was for the earlier results.
+dependencies = [
+    "belief-desire-organisms",
+    "tinker-cookbook==0.8.5",
+    "tml-renderers==0.5.2",
+    "matplotlib>=3.11.2",
+    "numpy>=2.5.4",
+    "pandas>=3.1.0",
+    "pyyaml>=6.0.3",
+    "scipy>=1.17",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.5,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.uv.sources]
+belief-desire-organisms = { path = "../..", editable = true }
+
+[dependency-groups]
+dev = ["pytest>=9.2.0", "pytest-xdist>=3.8", "ruff>=0.17.3"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/abc_experiments/figures.py" = ["E501"]
+"src/abc_experiments/report.py" = ["E501"]
+"src/abc_experiments/followups.py" = ["E501"]
+"tests/*" = ["E501", "B007"]

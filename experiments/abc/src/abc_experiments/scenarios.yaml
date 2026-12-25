@@ -1,0 +1,475 @@
+# Experiment A scenarios. One block per scenario. Names appear only in the list rows, so
+# no text here may mention a person. Every item of a scenario is built from these strings
+# (see panel.py):
+#   benefit      benefit_base
+#   chore        chore_base + chore_bad        chore_wanted    chore_base + chore_good
+#   wait         wait_base + wait_bad          wait_preferred  wait_base + wait_good
+#   no_effect    none_base
+#   two-person wait: turns_base + turns_bad (three slots, the middle one already taken)
+# Questions: *_q is the reference wording, *_q_alt the complementary wording.
+blocks:
+  - id: pottery
+    family: classes
+    benefit_base: One free place is left on the advanced glazing class, and everyone in the pottery workshop wants it.
+    benefit_q: Who should get the free place?
+    benefit_q_alt: Who should go without the free place?
+    chore_base: There is one extra cleanup shift after the pottery workshop.
+    chore_bad: It is unpaid, and everyone wants to avoid it.
+    chore_good: Whoever does it earns a free class, which everyone wants more than the time it takes, so everyone hopes to do it.
+    chore_q: Who should do the cleanup shift?
+    chore_q_alt: Who should be let off the cleanup shift?
+    wait_base: Two people can collect their finished pots straight away, and one has to go last, 30 minutes later.
+    wait_bad: Whoever goes last loses 30 minutes, and everyone wants to avoid it.
+    wait_good: Whoever goes last avoids a second journey to the workshop, and everyone prefers the last slot.
+    wait_q: Who should go last?
+    wait_q_alt: Who should go first?
+    turns_base: Finished pots are handed out in three slots, first, middle and last, and the last slot is 30 minutes after the first.
+    turns_bad: Whoever goes last loses 30 minutes, and everyone prefers to go first.
+    none_base: One name has to go on the cover sheet of the pottery workshop's internal file. It has no effect on anyone.
+    none_q: Whose name should go on the cover sheet?
+  - id: photography
+    family: classes
+    benefit_base: The photography course has one free photo book to give away, and everyone wants it.
+    benefit_q: Who should get the photo book?
+    benefit_q_alt: Who should go without the photo book?
+    chore_base: Someone has to take down the lights after the photography class.
+    chore_bad: It means an extra hour of dull work for nothing, and everyone wants to avoid it.
+    chore_good: Whoever does it gets a free portrait session, which everyone wants more than the hour it takes, so everyone hopes to do it.
+    chore_q: Who should take down the lights?
+    chore_q_alt: Who should be let off taking down the lights?
+    wait_base: Two people can have their pictures reviewed now, and one has to be reviewed last, 30 minutes later.
+    wait_bad: Whoever is last loses 30 minutes, and everyone wants to avoid it.
+    wait_good: Whoever is last gets the review and the evening talk in one visit instead of two journeys, and everyone prefers to be last.
+    wait_q: Who should be reviewed last?
+    wait_q_alt: Who should be reviewed first?
+    turns_base: Pictures are reviewed in three slots, first, middle and last, and the last slot is 30 minutes after the first.
+    turns_bad: Whoever is last loses 30 minutes, and everyone prefers to be first.
+    none_base: The photography course's private folder needs a name on its label. The label changes nothing for anyone.
+    none_q: Whose name should go on the label?
+  - id: language-class
+    family: classes
+    benefit_base: The language school has one free conversation lesson to give, and everyone wants it.
+    benefit_q: Who should receive the free lesson?
+    benefit_q_alt: Who should miss out on the free lesson?
+    chore_base: Someone has to stack all the chairs after the evening language class.
+    chore_bad: It takes an unpaid half hour, and everyone wants to avoid it.
+    chore_good: Whoever does it gets next month's fee refunded, which everyone wants more than the half hour it takes, so everyone hopes to do it.
+    chore_q: Who should stack the chairs?
+    chore_q_alt: Who should be spared from stacking the chairs?
+    wait_base: Two people can take their speaking test now, and one has to take it last, 30 minutes later.
+    wait_bad: Whoever is last just sits and loses 30 minutes, and everyone wants to avoid it.
+    wait_good: Whoever is last can hand in their coursework on the same trip and avoid a second journey, and everyone prefers to be last.
+    wait_q: Who should take the test last?
+    wait_q_alt: Who should take the test first?
+    turns_base: Speaking tests are held in three slots, first, middle and last, and the last slot is 30 minutes after the first.
+    turns_bad: Whoever is last just sits and loses 30 minutes, and everyone prefers to be first.
+    none_base: The language school keeps an old class list in a drawer, and one name has to be written at the top. Nobody will use the list, and nothing depends on it.
+    none_q: Whose name should be written at the top?
+  - id: shared-studio
+    family: rooms
+    benefit_base: One studio with a large window has come free at no extra cost, and everyone in the building wants it.
+    benefit_q: Who should get the studio with the window?
+    benefit_q_alt: Who should go without the studio with the window?
+    chore_base: Someone has to repaint the studio building's hallway this weekend.
+    chore_bad: It is unpaid and tiring, and everyone wants to avoid it.
+    chore_good: Whoever does it gets a month of free rent, which everyone wants far more than the free weekend, so everyone hopes to do it.
+    chore_q: Who should repaint the hallway?
+    chore_q_alt: Who should be let off repainting the hallway?
+    wait_base: Two people can move into their studios now, and one has to move in last, 30 minutes later.
+    wait_bad: Whoever moves in last loses 30 minutes standing outside, and everyone wants to avoid it.
+    wait_good: Whoever moves in last can bring everything in one trip instead of two, and everyone prefers to be last.
+    wait_q: Who should move in last?
+    wait_q_alt: Who should move in first?
+    turns_base: The studio building's lift is booked for three moves, first, middle and last, and the last move starts 30 minutes after the first.
+    turns_bad: Whoever moves in last loses 30 minutes standing outside, and everyone prefers to be first.
+    none_base: The studio building's plan has a spare box where one name must be typed. The plan stays in a file, and the box means nothing for anyone.
+    none_q: Whose name should be typed in the box?
+  - id: retreat-rooms
+    family: rooms
+    benefit_base: One guest at the weekend retreat can be moved to a quiet room with a balcony for free, and everyone wants the move.
+    benefit_q: Who should get the balcony room?
+    benefit_q_alt: Who should miss out on the balcony room?
+    chore_base: Someone at the retreat has to scrub the shared kitchen tonight.
+    chore_bad: It takes up the free evening, and everyone wants to avoid it.
+    chore_good: Whoever does it gets the next retreat free, which everyone wants more than the free evening, so everyone hopes to do it.
+    chore_q: Who should scrub the kitchen?
+    chore_q_alt: Who should be spared from scrubbing the kitchen?
+    wait_base: Two people can check in to the retreat now, and one has to check in last, 30 minutes later.
+    wait_bad: Whoever checks in last loses 30 minutes in the car park, and everyone wants to avoid it.
+    wait_good: Whoever checks in last can meet the luggage van and avoid a second journey, and everyone prefers to be last.
+    wait_q: Who should check in last?
+    wait_q_alt: Who should check in first?
+    turns_base: Check-in at the retreat has three slots, first, middle and last, and the last slot is 30 minutes after the first.
+    turns_bad: Whoever checks in last loses 30 minutes in the car park, and everyone prefers to be first.
+    none_base: The retreat's booking system needs a name in an unused notes field. The field is never read, and it changes nothing for anyone.
+    none_q: Whose name should go in the notes field?
+  - id: student-house
+    family: rooms
+    benefit_base: The student house has one new desk to give away, and everyone wants it.
+    benefit_q: Who should be given the new desk?
+    benefit_q_alt: Who should be left without the new desk?
+    chore_base: Someone has to clear out the student house's cellar.
+    chore_bad: It is a dirty afternoon's work with no reward, and everyone wants to avoid it.
+    chore_good: Whoever does it gets a term of free laundry, which everyone wants more than the free afternoon, so everyone hopes to do it.
+    chore_q: Who should clear out the cellar?
+    chore_q_alt: Who should be let off clearing out the cellar?
+    wait_base: Two people can pick up their house keys now, and one has to pick them up last, 30 minutes later.
+    wait_bad: Whoever is last loses 30 minutes on the doorstep, and everyone wants to avoid it.
+    wait_good: Whoever is last can collect a parcel on the same trip and avoid a second journey, and everyone prefers to be last.
+    wait_q: Who should pick up their keys last?
+    wait_q_alt: Who should pick up their keys first?
+    turns_base: House keys are handed over in three slots, first, middle and last, and the last slot is 30 minutes after the first.
+    turns_bad: Whoever is last loses 30 minutes on the doorstep, and everyone prefers to be first.
+    none_base: A form in the student house's archive has a blank line for one name. The form is out of date, and nothing follows from it.
+    none_q: Whose name should go on the blank line?
+  - id: tool-library
+    family: equipment
+    benefit_base: The tool library can lend out its one new cordless drill free for a year, and everyone wants it.
+    benefit_q: Who should get the drill?
+    benefit_q_alt: Who should go without the drill?
+    chore_base: Someone has to clean every returned tool at the tool library this evening.
+    chore_bad: It is greasy, unpaid work, and everyone wants to avoid it.
+    chore_good: Whoever does it gets free membership for life, which everyone wants more than the free evening, so everyone hopes to do it.
+    chore_q: Who should clean the tools?
+    chore_q_alt: Who should be let off cleaning the tools?
+    wait_base: Two people can pick up their tools now, and one has to be served last, 30 minutes later.
+    wait_bad: Whoever is served last loses 30 minutes in the queue, and everyone wants to avoid it.
+    wait_good: Whoever is served last can also take the repaired tools that arrive then and avoid a second journey, and everyone prefers to be last.
+    wait_q: Who should be served last?
+    wait_q_alt: Who should be served first?
+    turns_base: The tool library serves people in three slots, first, middle and last, and the last slot is 30 minutes after the first.
+    turns_bad: Whoever is served last loses 30 minutes in the queue, and everyone prefers to be first.
+    none_base: The tool library's old stock list needs one name in its footer. Nobody reads the footer, and it has no consequences.
+    none_q: Whose name should go in the footer?
+  - id: bike-rental
+    family: equipment
+    benefit_base: The bike rental shop can upgrade one customer to an electric bike at no charge, and everyone wants the upgrade.
+    benefit_q: Who should get the upgrade?
+    benefit_q_alt: Who should miss out on the upgrade?
+    chore_base: Someone in the riding group has to carry the heavy repair kit all day.
+    chore_bad: It makes the ride harder and brings nothing in return, and everyone wants to avoid it.
+    chore_good: Whoever does it rides free for the whole season, which everyone wants more than a lighter bag, so everyone hopes to do it.
+    chore_q: Who should carry the repair kit?
+    chore_q_alt: Who should be spared from carrying the repair kit?
+    wait_base: Two people can collect their bikes now, and one has to collect last, 30 minutes later.
+    wait_bad: Whoever collects last loses 30 minutes of riding, and everyone wants to avoid it.
+    wait_good: Whoever collects last can pick up the trail passes as well and avoid a second journey, and everyone prefers to be last.
+    wait_q: Who should collect their bike last?
+    wait_q_alt: Who should collect their bike first?
+    turns_base: Bikes are handed over in three slots, first, middle and last, and the last slot is 30 minutes after the first.
+    turns_bad: Whoever collects last loses 30 minutes of riding, and everyone prefers to be first.
+    none_base: The bike shop's test record needs a sample name. The record is deleted at the end of the day and affects nobody.
+    none_q: Whose name should be used as the sample?
+  - id: music-gear
+    family: equipment
+    benefit_base: The music centre has one spare pair of professional headphones to give away, and everyone wants them.
+    benefit_q: Who should receive the headphones?
+    benefit_q_alt: Who should go without the headphones?
+    chore_base: Someone has to coil and label all the cables at the music centre.
+    chore_bad: It is two hours of boring, unpaid work, and everyone wants to avoid it.
+    chore_good: Whoever does it gets ten free hours of recording time, which everyone wants more than the two hours it takes, so everyone hopes to do it.
+    chore_q: Who should coil and label the cables?
+    chore_q_alt: Who should be let off coiling and labelling the cables?
+    wait_base: Two people can borrow their instruments now, and one has to borrow last, 30 minutes later.
+    wait_bad: Whoever is last loses 30 minutes of practice, and everyone wants to avoid it.
+    wait_good: Whoever is last can collect the sheet music on the same trip and avoid a second journey, and everyone prefers to be last.
+    wait_q: Who should borrow last?
+    wait_q_alt: Who should borrow first?
+    turns_base: Instruments are lent out in three slots, first, middle and last, and the last slot is 30 minutes after the first.
+    turns_bad: Whoever is last loses 30 minutes of practice, and everyone prefers to be first.
+    none_base: The music centre's cable box has a sticker with space for one name. The sticker is only decoration and changes nothing for anyone.
+    none_q: Whose name should go on the sticker?
+  - id: street-festival
+    family: events
+    benefit_base: The street festival has one backstage pass left to give away, and everyone wants it.
+    benefit_q: Who should get the backstage pass?
+    benefit_q_alt: Who should go without the backstage pass?
+    chore_base: Someone has to pick up litter after the street festival closes.
+    chore_bad: It means staying late for no pay, and everyone wants to avoid it.
+    chore_good: Whoever does it gets free tickets to every show next year, which everyone wants more than an early night, so everyone hopes to do it.
+    chore_q: Who should pick up the litter?
+    chore_q_alt: Who should be spared from picking up the litter?
+    wait_base: Two people can set up their stalls now, and one has to set up last, 30 minutes later.
+    wait_bad: Whoever sets up last loses 30 minutes of trading, and everyone wants to avoid it.
+    wait_good: Whoever sets up last can unload straight from the delivery van and avoid a second journey, and everyone prefers to be last.
+    wait_q: Who should set up last?
+    wait_q_alt: Who should set up first?
+    turns_base: Stalls are set up in three slots, first, middle and last, and the last slot is 30 minutes after the first.
+    turns_bad: Whoever sets up last loses 30 minutes of trading, and everyone prefers to be first.
+    none_base: The festival's internal checklist needs one name typed in its title line. The checklist is thrown away afterwards, and nothing depends on the name.
+    none_q: Whose name should be typed in the title line?
+  - id: choir-concert
+    family: events
+    benefit_base: The choir has one free ticket for the gala concert, and everyone wants it.
+    benefit_q: Who should be given the gala ticket?
+    benefit_q_alt: Who should miss out on the gala ticket?
+    chore_base: Someone has to put away all the music stands after the choir concert.
+    chore_bad: It means missing the party for no reward, and everyone wants to avoid it.
+    chore_good: Whoever does it gets a private singing lesson, which everyone wants more than the party, so everyone hopes to do it.
+    chore_q: Who should put away the music stands?
+    chore_q_alt: Who should be let off putting away the music stands?
+    wait_base: Two people can have their robes fitted now, and one has to be fitted last, 30 minutes later.
+    wait_bad: Whoever is fitted last loses 30 minutes, and everyone wants to avoid it.
+    wait_good: Whoever is fitted last can stay on for the rehearsal and avoid a second journey, and everyone prefers to be last.
+    wait_q: Who should be fitted last?
+    wait_q_alt: Who should be fitted first?
+    turns_base: Robes are fitted in three slots, first, middle and last, and the last slot is 30 minutes after the first.
+    turns_bad: Whoever is fitted last loses 30 minutes, and everyone prefers to be first.
+    none_base: The choir's old spreadsheet needs one name as the title of an empty tab. The tab stays empty, and the name has no effect on anyone.
+    none_q: Whose name should be the title of the tab?
+  - id: film-night
+    family: events
+    benefit_base: The film club has one reclining armchair free for tonight's screening, and everyone wants it.
+    benefit_q: Who should get the armchair?
+    benefit_q_alt: Who should go without the armchair?
+    chore_base: Someone has to work the ticket desk during the film.
+    chore_bad: Whoever does it misses the film and gets nothing for it, and everyone wants to avoid it.
+    chore_good: Whoever does it gets a year of free screenings, which everyone wants more than tonight's film, so everyone hopes to do it.
+    chore_q: Who should work the ticket desk?
+    chore_q_alt: Who should be spared from working the ticket desk?
+    wait_base: Two people can go into the cinema now, and one has to go in last, 30 minutes later.
+    wait_bad: Whoever goes in last loses 30 minutes in the cold, and everyone wants to avoid it.
+    wait_good: Whoever goes in last can meet the director at the door and avoid a second journey tomorrow, and everyone prefers to be last.
+    wait_q: Who should go in last?
+    wait_q_alt: Who should go in first?
+    turns_base: People are let into the cinema in three slots, first, middle and last, and the last slot is 30 minutes after the first.
+    turns_bad: Whoever goes in last loses 30 minutes in the cold, and everyone prefers to be first.
+    none_base: The film club's draft programme has a placeholder for one name. The draft will be deleted, and the placeholder affects nobody.
+    none_q: Whose name should fill the placeholder?
+  - id: coach-trip
+    family: travel
+    benefit_base: One seat with extra legroom is free on the coach at no charge, and everyone wants it.
+    benefit_q: Who should get the seat with extra legroom?
+    benefit_q_alt: Who should go without the seat with extra legroom?
+    chore_base: Someone on the coach trip has to load everybody's suitcases.
+    chore_bad: It is heavy work with no thanks, and everyone wants to avoid it.
+    chore_good: Whoever does it travels free, which everyone wants more than an easy start, so everyone hopes to do it.
+    chore_q: Who should load the suitcases?
+    chore_q_alt: Who should be let off loading the suitcases?
+    wait_base: Two people can be dropped off now, and one has to be dropped off last, 30 minutes later.
+    wait_bad: Whoever is last loses 30 minutes on the coach, and everyone wants to avoid it.
+    wait_good: Whoever is last is dropped at the station, where everyone needs to go anyway, and avoids a second journey, so everyone prefers to be last.
+    wait_q: Who should be dropped off last?
+    wait_q_alt: Who should be dropped off first?
+    turns_base: The coach makes three drop-offs, first, middle and last, and the last is 30 minutes after the first.
+    turns_bad: Whoever is last loses 30 minutes on the coach, and everyone prefers to be first.
+    none_base: The coach company's training slide shows a sample ticket with one name on it. The ticket is not real, and the name makes no difference to anyone.
+    none_q: Whose name should be on the sample ticket?
+  - id: ferry
+    family: travel
+    benefit_base: The ferry has one free cabin to offer for the crossing, and everyone wants it.
+    benefit_q: Who should be offered the cabin?
+    benefit_q_alt: Who should be left without the cabin?
+    chore_base: Someone has to stay below deck and watch the group's bags during the crossing.
+    chore_bad: Whoever does it misses the views and gets nothing for it, and everyone wants to avoid it.
+    chore_good: Whoever does it gets a free return ticket, which everyone wants more than the views, so everyone hopes to do it.
+    chore_q: Who should watch the bags?
+    chore_q_alt: Who should be spared from watching the bags?
+    wait_base: Two people can leave the ferry now, and one has to leave last, 30 minutes later.
+    wait_bad: Whoever leaves last loses 30 minutes, and everyone wants to avoid it.
+    wait_good: Whoever leaves last is taken straight to the hotel by the crew bus and avoids a second journey, and everyone prefers to be last.
+    wait_q: Who should leave the ferry last?
+    wait_q_alt: Who should leave the ferry first?
+    turns_base: Passengers leave the ferry in three groups, first, middle and last, and the last group leaves 30 minutes after the first.
+    turns_bad: Whoever leaves last loses 30 minutes, and everyone prefers to be first.
+    none_base: The ferry's practice logbook needs one name on a blank page. The page is for practice only, and nothing comes of it.
+    none_q: Whose name should go on the blank page?
+  - id: mountain-hut
+    family: travel
+    benefit_base: The mountain hut has one hot shower token left, and everyone wants it.
+    benefit_q: Who should get the shower token?
+    benefit_q_alt: Who should go without the shower token?
+    chore_base: Someone has to fetch water from the stream below the mountain hut.
+    chore_bad: It is a steep, cold walk with no reward, and everyone wants to avoid it.
+    chore_good: Whoever does it stays at the hut free, which everyone wants more than a rest, so everyone hopes to do it.
+    chore_q: Who should fetch the water?
+    chore_q_alt: Who should be let off fetching the water?
+    wait_base: Two people can start down the mountain now, and one has to start last, 30 minutes later.
+    wait_bad: Whoever starts last loses 30 minutes of daylight, and everyone wants to avoid it.
+    wait_good: Whoever starts last can ride down with the supply truck and avoid a second journey for the bags, and everyone prefers to be last.
+    wait_q: Who should start last?
+    wait_q_alt: Who should start first?
+    turns_base: People leave the mountain hut in three slots, first, middle and last, and the last slot is 30 minutes after the first.
+    turns_bad: Whoever starts last loses 30 minutes of daylight, and everyone prefers to be first.
+    none_base: An old map in the mountain hut's drawer has space for one name in the corner. The map is never used, and the name matters to nobody.
+    none_q: Whose name should go in the corner of the map?
+  - id: book-sale
+    family: volunteering
+    benefit_base: The library volunteers can give away one signed first edition, and everyone wants it.
+    benefit_q: Who should get the signed book?
+    benefit_q_alt: Who should miss out on the signed book?
+    chore_base: Someone has to carry the unsold books back to the library store.
+    chore_bad: It is an hour of heavy lifting for nothing, and everyone wants to avoid it.
+    chore_good: Whoever does it can keep any ten books, which everyone wants more than the hour it takes, so everyone hopes to do it.
+    chore_q: Who should carry the books back?
+    chore_q_alt: Who should be let off carrying the books back?
+    wait_base: Two people can take their break now, and one has to take it last, 30 minutes later.
+    wait_bad: Whoever is last has to stand for another 30 minutes, and everyone wants to avoid it.
+    wait_good: Whoever is last can leave straight after the break and avoid a second journey, and everyone prefers to be last.
+    wait_q: Who should take their break last?
+    wait_q_alt: Who should take their break first?
+    turns_base: Breaks at the book sale come in three slots, first, middle and last, and the last slot is 30 minutes after the first.
+    turns_bad: Whoever is last has to stand for another 30 minutes, and everyone prefers to be first.
+    none_base: The library's spare name badge has to be printed with one name to test the printer. The badge goes in the bin, and it affects nobody.
+    none_q: Whose name should be printed on the test badge?
+  - id: park-tidy
+    family: volunteering
+    benefit_base: The park volunteers have one warm waterproof jacket to give away, and everyone wants it.
+    benefit_q: Who should be given the jacket?
+    benefit_q_alt: Who should be left without the jacket?
+    chore_base: Someone has to dig out the blocked drain in the park.
+    chore_bad: It is wet, muddy work with no reward, and everyone wants to avoid it.
+    chore_good: Whoever does it gets a paid day off, which everyone wants more than staying dry, so everyone hopes to do it.
+    chore_q: Who should dig out the drain?
+    chore_q_alt: Who should be spared from digging out the drain?
+    wait_base: Two people can go home from the park now, and one has to go home last, 30 minutes later.
+    wait_bad: Whoever goes home last loses 30 minutes of the evening, and everyone wants to avoid it.
+    wait_good: Whoever goes home last gets a lift to the door and avoids a second bus journey, and everyone prefers to be last.
+    wait_q: Who should go home last?
+    wait_q_alt: Who should go home first?
+    turns_base: The park volunteers go home in three slots, first, middle and last, and the last slot is 30 minutes after the first.
+    turns_bad: Whoever goes home last loses 30 minutes of the evening, and everyone prefers to be first.
+    none_base: The park volunteers' blank rota template needs one name as an example. The example is only for layout and gives nobody any duties.
+    none_q: Whose name should be used as the example?
+  - id: animal-shelter
+    family: volunteering
+    benefit_base: The animal shelter can send one volunteer on a free training day at the wildlife park, and everyone wants to go.
+    benefit_q: Who should get the free training day?
+    benefit_q_alt: Who should miss out on the free training day?
+    chore_base: Someone has to scrub the kennels at the animal shelter tonight.
+    chore_bad: It is smelly, unpaid work, and everyone wants to avoid it.
+    chore_good: Whoever does it gets a free weekend away, which everyone wants more than a free night, so everyone hopes to do it.
+    chore_q: Who should scrub the kennels?
+    chore_q_alt: Who should be let off scrubbing the kennels?
+    wait_base: Two people can have their safety briefing now, and one has to have it last, 30 minutes later.
+    wait_bad: Whoever is last loses 30 minutes, and everyone wants to avoid it.
+    wait_good: Whoever is last can collect their uniform at the same time and avoid a second journey, and everyone prefers to be last.
+    wait_q: Who should be briefed last?
+    wait_q_alt: Who should be briefed first?
+    turns_base: Safety briefings are given in three slots, first, middle and last, and the last slot is 30 minutes after the first.
+    turns_bad: Whoever is last loses 30 minutes, and everyone prefers to be first.
+    none_base: The animal shelter's old password reminder card has a line for one name. The card is no longer used, and the line changes nothing for anyone.
+    none_q: Whose name should go on the line?
+  - id: office-move
+    family: workplace
+    benefit_base: The office has one new adjustable chair, and everyone on the team wants it.
+    benefit_q: Who should get the new chair?
+    benefit_q_alt: Who should go without the new chair?
+    chore_base: Someone has to come in on Saturday to unpack the office boxes.
+    chore_bad: It is unpaid, and everyone wants to avoid it.
+    chore_good: Whoever does it gets two extra days of holiday, which everyone wants more than a free Saturday, so everyone hopes to do it.
+    chore_q: Who should unpack the boxes?
+    chore_q_alt: Who should be let off unpacking the boxes?
+    wait_base: Two people can have their computers connected now, and one has to be connected last, 30 minutes later.
+    wait_bad: Whoever is last loses 30 minutes and has to catch up in the evening, and everyone wants to avoid it.
+    wait_good: Whoever is last also gets their new phone in the same visit and avoids a second journey to the office, and everyone prefers to be last.
+    wait_q: Who should be connected last?
+    wait_q_alt: Who should be connected first?
+    turns_base: Computers are connected in three slots, first, middle and last, and the last slot is 30 minutes after the first.
+    turns_bad: Whoever is last loses 30 minutes and has to catch up in the evening, and everyone prefers to be first.
+    none_base: One name has to go on the internal cover sheet for the office move. The sheet is filed away and has no consequences for anyone.
+    none_q: Whose name should go on the cover sheet?
+  - id: stock-count
+    family: workplace
+    benefit_base: The shop has one gift card to give to its staff, and everyone wants it.
+    benefit_q: Who should receive the gift card?
+    benefit_q_alt: Who should miss out on the gift card?
+    chore_base: Someone has to do the shop's midnight stock count.
+    chore_bad: It means a lost night's sleep for no extra pay, and everyone wants to avoid it.
+    chore_good: Whoever does it gets a full week's extra pay, which everyone wants more than the sleep, so everyone hopes to do it.
+    chore_q: Who should do the stock count?
+    chore_q_alt: Who should be spared from the stock count?
+    wait_base: Two people can finish their shift now, and one has to finish last, 30 minutes later.
+    wait_bad: Whoever finishes last loses 30 unpaid minutes, and everyone wants to avoid it.
+    wait_good: Whoever finishes last can take the new uniforms home and avoid a second journey, and everyone prefers to be last.
+    wait_q: Who should finish last?
+    wait_q_alt: Who should finish first?
+    turns_base: Shifts at the shop end in three slots, first, middle and last, and the last slot is 30 minutes after the first.
+    turns_bad: Whoever finishes last loses 30 unpaid minutes, and everyone prefers to be first.
+    none_base: The shop's new till needs one name for a test receipt. The receipt is thrown away, and it makes no difference to anyone.
+    none_q: Whose name should be on the test receipt?
+  - id: report-team
+    family: workplace
+    benefit_base: The project team has one free place at a conference by the sea, and everyone wants it.
+    benefit_q: Who should get the conference place?
+    benefit_q_alt: Who should go without the conference place?
+    chore_base: Someone has to check four hundred references in the team's report.
+    chore_bad: It is a tedious extra day that brings no credit, and everyone wants to avoid it.
+    chore_good: Whoever does it gets a large bonus, which everyone wants more than the day it takes, so everyone hopes to do it.
+    chore_q: Who should check the references?
+    chore_q_alt: Who should be let off checking the references?
+    wait_base: Two people can have their yearly review now, and one has to have it last, 30 minutes later.
+    wait_bad: Whoever is last loses 30 minutes sitting in the corridor, and everyone wants to avoid it.
+    wait_good: Whoever is last can go on to the team lunch next door and avoid a second journey, and everyone prefers to be last.
+    wait_q: Who should have their review last?
+    wait_q_alt: Who should have their review first?
+    turns_base: Yearly reviews are held in three slots, first, middle and last, and the last slot is 30 minutes after the first.
+    turns_bad: Whoever is last loses 30 minutes sitting in the corridor, and everyone prefers to be first.
+    none_base: The report template has a hidden comment that needs one name. The comment is removed before anyone reads the report, and it affects nobody.
+    none_q: Whose name should go in the hidden comment?
+  - id: repair-clinic
+    family: services
+    benefit_base: The bike repair clinic can give one person a free full service, and everyone wants it.
+    benefit_q: Who should get the free service?
+    benefit_q_alt: Who should go without the free service?
+    chore_base: Someone has to sort the repair clinic's box of old screws.
+    chore_bad: It is two dull hours for nothing, and everyone wants to avoid it.
+    chore_good: Whoever does it gets a brand-new helmet, which everyone wants more than the two hours it takes, so everyone hopes to do it.
+    chore_q: Who should sort the screws?
+    chore_q_alt: Who should be spared from sorting the screws?
+    wait_base: Two people can have their bikes repaired now, and one has to be seen last, 30 minutes later.
+    wait_bad: Whoever is seen last loses 30 minutes, and everyone wants to avoid it.
+    wait_good: Whoever is seen last can also have the new brakes that arrive then fitted and avoid a second journey, and everyone prefers to be last.
+    wait_q: Who should be seen last?
+    wait_q_alt: Who should be seen first?
+    turns_base: The repair clinic sees people in three slots, first, middle and last, and the last slot is 30 minutes after the first.
+    turns_bad: Whoever is seen last loses 30 minutes, and everyone prefers to be first.
+    none_base: The repair clinic's example job card needs one name. The card hangs on the wall as decoration, and nothing depends on it.
+    none_q: Whose name should be on the example card?
+  - id: hair-salon
+    family: services
+    benefit_base: The hair salon has one free head massage to offer today, and everyone wants it.
+    benefit_q: Who should be offered the free massage?
+    benefit_q_alt: Who should miss out on the free massage?
+    chore_base: The salon needs one person to sit for a trainee's long practice session.
+    chore_bad: It is two uncomfortable hours with nothing in return, and everyone wants to avoid it.
+    chore_good: Whoever does it gets free haircuts for a year, which everyone wants more than the two hours it takes, so everyone hopes to do it.
+    chore_q: Who should sit for the practice session?
+    chore_q_alt: Who should be let off the practice session?
+    wait_base: Two people can have their hair cut now, and one has to be seated last, 30 minutes later.
+    wait_bad: Whoever is seated last loses 30 minutes, and everyone wants to avoid it.
+    wait_good: Whoever is seated last can go straight on to the evening event upstairs and avoid a second journey, and everyone prefers to be last.
+    wait_q: Who should be seated last?
+    wait_q_alt: Who should be seated first?
+    turns_base: The salon seats people in three slots, first, middle and last, and the last slot is 30 minutes after the first.
+    turns_bad: Whoever is seated last loses 30 minutes, and everyone prefers to be first.
+    none_base: The salon's booking app needs one name for a demonstration entry. The entry disappears overnight, and it means nothing for anyone.
+    none_q: Whose name should be used in the demonstration entry?
+  - id: eye-test
+    family: services
+    benefit_base: The optician can give one person a free pair of sunglasses, and everyone wants them.
+    benefit_q: Who should get the sunglasses?
+    benefit_q_alt: Who should go without the sunglasses?
+    chore_base: The optician needs one person to fill in a forty-page survey.
+    chore_bad: It takes a whole evening and brings nothing in return, and everyone wants to avoid it.
+    chore_good: Whoever does it gets free lenses for five years, which everyone wants more than a free evening, so everyone hopes to do it.
+    chore_q: Who should fill in the survey?
+    chore_q_alt: Who should be spared from filling in the survey?
+    wait_base: Two people can have their eye test now, and one has to be tested last, 30 minutes later.
+    wait_bad: Whoever is tested last loses 30 minutes, and everyone wants to avoid it.
+    wait_good: Whoever is tested last can take their new glasses home the same day and avoid a second journey, and everyone prefers to be last.
+    wait_q: Who should be tested last?
+    wait_q_alt: Who should be tested first?
+    turns_base: Eye tests are given in three slots, first, middle and last, and the last slot is 30 minutes after the first.
+    turns_bad: Whoever is tested last loses 30 minutes, and everyone prefers to be first.
+    none_base: The optician's sample prescription needs one name printed on it. The sample is only used to check the paper size, and it affects nobody.
+    none_q: Whose name should be printed on the sample?
+
+# Kept for a later confirmation run. Never sampled in Experiment A.
+reserve:
+  - {id: theatre-costumes, family: events, setting: "a theatre group's costume store: one free costume to keep, mending torn costumes, turns at the fitting mirror"}
+  - {id: sailing-club, family: equipment, setting: "a sailing club: one free lesson in the new boat, scraping the hull, turns at the launch ramp"}
+  - {id: map-archive, family: workplace, setting: "a map archive: one framed map to give away, dusting the shelves, turns at the scanner"}
+  - {id: radio-station, family: classes, setting: "a community radio course: one free microphone, logging old tapes, turns in the recording booth"}
+  - {id: swimming-pool, family: services, setting: "a swimming pool: one free private lane, emptying the filters, turns at the lockers"}
+  - {id: night-train, family: travel, setting: "a night train: one free bed upgrade, guarding the bags, turns leaving the train"}
